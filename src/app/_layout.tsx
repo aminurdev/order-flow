@@ -2,21 +2,22 @@ import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { LoginScreen } from '@/components/login-screen';
 import { SteadfastLogoMark } from '@/components/steadfast-ui';
 import { SteadfastTheme } from '@/constants/steadfast-theme';
 import { AppProvider, useApp } from '@/context/AppContext';
 
-SplashScreen.preventAutoHideAsync().catch(() => {});
+if (Platform.OS !== 'web') {
+  SplashScreen.preventAutoHideAsync().catch(() => {});
+}
 
 function RootNavigator() {
   const { user, isBooting } = useApp();
 
   useEffect(() => {
-    if (!isBooting) {
+    if (!isBooting && Platform.OS !== 'web') {
       SplashScreen.hideAsync().catch(() => {});
     }
   }, [isBooting]);
@@ -70,13 +71,6 @@ function RootNavigator() {
             animation: 'none',
           }}
         />
-        <Stack.Screen
-          name="courier"
-          options={{
-            headerShown: false,
-            animation: 'none',
-          }}
-        />
       </Stack>
     </>
   );
@@ -85,11 +79,9 @@ function RootNavigator() {
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <SafeAreaProvider>
-        <AppProvider>
-          <RootNavigator />
-        </AppProvider>
-      </SafeAreaProvider>
+      <AppProvider>
+        <RootNavigator />
+      </AppProvider>
     </GestureHandlerRootView>
   );
 }

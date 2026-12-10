@@ -47,135 +47,31 @@ export const DEFAULT_SETTINGS: AppSettings = {
   updatedAt: new Date().toISOString(),
 };
 
-function createSeedData(): LocalDbSchema {
-  const now = new Date().toISOString();
-  const adminId = new ObjectId().toHexString();
-  const staffId = new ObjectId().toHexString();
-  const prod1Id = new ObjectId().toHexString();
-  const prod2Id = new ObjectId().toHexString();
-  const prod3Id = new ObjectId().toHexString();
+function buildEnvAdmin(): StoredUser | null {
+  const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+  const password = process.env.ADMIN_PASSWORD?.trim();
+  if (!email || !password) return null;
 
+  const name = process.env.ADMIN_NAME?.trim() || 'Admin';
+  const phone = process.env.ADMIN_PHONE?.trim() || '';
   return {
-    users: [
-      {
-        _id: adminId,
-        name: 'System Admin',
-        email: 'admin@orderflow.app',
-        phone: '01700000000',
-        role: 'admin',
-        active: true,
-        passwordHash: hashPassword('admin123'),
-        createdAt: now,
-      },
-      {
-        _id: staffId,
-        name: 'Call Center Agent',
-        email: 'agent@orderflow.app',
-        phone: '01711111111',
-        role: 'user',
-        active: true,
-        passwordHash: hashPassword('agent123'),
-        createdAt: now,
-        createdBy: adminId,
-      },
-    ],
-    products: [
-      {
-        _id: prod1Id,
-        name: 'Premium Cotton Panjabi',
-        sku: 'PNJ-001',
-        price: 1450,
-        category: 'Apparel',
-        stock: 48,
-        active: true,
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        _id: prod2Id,
-        name: 'Organic Sundarban Honey (500g)',
-        sku: 'HNY-500',
-        price: 850,
-        category: 'Food & Organic',
-        stock: 120,
-        active: true,
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        _id: prod3Id,
-        name: 'Smart Wireless Earbuds Pro',
-        sku: 'ELC-204',
-        price: 1290,
-        category: 'Electronics',
-        stock: 35,
-        active: true,
-        createdAt: now,
-        updatedAt: now,
-      },
-    ],
-    orders: [
-      {
-        _id: new ObjectId().toHexString(),
-        invoice: 'ORD-2026-1001',
-        recipient_name: 'Tanvir Ahmed',
-        recipient_phone: '01712345678',
-        recipient_address: 'Flat #A1, House #17/1, Road #3/A, Dhanmondi, Dhaka-1209',
-        cod_amount: 1510,
-        products: [
-          {
-            productId: prod1Id,
-            name: 'Premium Cotton Panjabi',
-            price: 1450,
-            quantity: 1,
-          },
-        ],
-        manualProductText: 'Size L, Navy Blue',
-        note: 'Call before delivery after 3 PM',
-        source: 'call',
-        status: 'pending',
-        consignment_id: null,
-        tracking_code: null,
-        delivery_status: null,
-        placedAt: null,
-        placedBy: null,
-        placedByName: null,
-        createdBy: staffId,
-        createdByName: 'Call Center Agent',
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        _id: new ObjectId().toHexString(),
-        invoice: 'ORD-2026-1002',
-        recipient_name: 'Nusrat Jahan',
-        recipient_phone: '01819876543',
-        recipient_address: 'House 22, Road 7, Sector 4, Uttara, Dhaka-1230',
-        cod_amount: 1700,
-        products: [
-          {
-            productId: prod2Id,
-            name: 'Organic Sundarban Honey (500g)',
-            price: 850,
-            quantity: 2,
-          },
-        ],
-        manualProductText: '',
-        note: 'Messenger order — fragile jar packaging',
-        source: 'message',
-        status: 'pending',
-        consignment_id: null,
-        tracking_code: null,
-        delivery_status: null,
-        placedAt: null,
-        placedBy: null,
-        placedByName: null,
-        createdBy: staffId,
-        createdByName: 'Call Center Agent',
-        createdAt: now,
-        updatedAt: now,
-      },
-    ],
+    _id: new ObjectId().toHexString(),
+    name,
+    email,
+    phone,
+    role: 'admin',
+    active: true,
+    passwordHash: hashPassword(password),
+    createdAt: new Date().toISOString(),
+  };
+}
+
+function createFreshLocalDb(): LocalDbSchema {
+  const admin = buildEnvAdmin();
+  return {
+    users: admin ? [admin] : [],
+    products: [],
+    orders: [],
     settings: { ...DEFAULT_SETTINGS },
   };
 }
@@ -189,8 +85,19 @@ const globalCache = globalThis as unknown as {
   _localDb?: LocalDbSchema;
 };
 
+function ensureLocalAdmin(data: LocalDbSchema): LocalDbSchema {
+  if (!data.users.some((u) => u.role === 'admin')) {
+    const admin = buildEnvAdmin();
+    if (admin && !data.users.some((u) => u.email.toLowerCase() === admin.email)) {
+      data.users.unshift(admin);
+      writeLocalDb(data);
+    }
+  }
+  return data;
+}
+
 function readLocalDb(): LocalDbSchema {
-  if (globalCache._localDb) return globalCache._localDb;
+  if (globalCache._localDb) return ensureLocalAdmin(globalCache._localDb);
   try {
     if (fs.existsSync(LOCAL_DB_FILE)) {
       const raw = fs.readFileSync(LOCAL_DB_FILE, 'utf8');
@@ -202,15 +109,15 @@ function readLocalDb(): LocalDbSchema {
           orders: parsed.orders || [],
           settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) },
         };
-        return globalCache._localDb;
+        return ensureLocalAdmin(globalCache._localDb);
       }
     }
   } catch {
-    // Fall through and recreate seed
+    // Fall through and initialize fresh store
   }
-  const seeded = createSeedData();
-  writeLocalDb(seeded);
-  return seeded;
+  const fresh = createFreshLocalDb();
+  writeLocalDb(fresh);
+  return fresh;
 }
 
 function writeLocalDb(data: LocalDbSchema): void {
@@ -222,26 +129,24 @@ function writeLocalDb(data: LocalDbSchema): void {
   }
 }
 
-async function seedMongoIfEmpty(db: Db): Promise<void> {
+async function ensureMongoBootstrap(db: Db): Promise<void> {
   const usersCol = db.collection<StoredUser>('users');
-  const count = await usersCol.countDocuments();
-  if (count === 0) {
-    const seed = createSeedData();
-    await usersCol.insertMany(seed.users);
-    await db.collection<Product>('products').insertMany(seed.products);
-    await db.collection<Order>('orders').insertMany(seed.orders);
-    await db.collection<AppSettings>('settings').updateOne(
-      { _id: 'global' },
-      { $setOnInsert: seed.settings },
-      { upsert: true }
-    );
-  } else {
-    await db.collection<AppSettings>('settings').updateOne(
-      { _id: 'global' },
-      { $setOnInsert: DEFAULT_SETTINGS },
-      { upsert: true }
-    );
+  const adminCount = await usersCol.countDocuments({ role: 'admin' });
+  if (adminCount === 0) {
+    const envAdmin = buildEnvAdmin();
+    if (envAdmin) {
+      const existing = await usersCol.findOne({ email: envAdmin.email });
+      if (!existing) {
+        await usersCol.insertOne(envAdmin);
+      }
+    }
   }
+
+  await db.collection<AppSettings>('settings').updateOne(
+    { _id: 'global' },
+    { $setOnInsert: DEFAULT_SETTINGS },
+    { upsert: true }
+  );
 
   // Ensure useful indexes
   await Promise.allSettled([
@@ -272,7 +177,7 @@ export async function getMongoDb(): Promise<Db | null> {
         });
         await client.connect();
         const db = client.db(DEFAULT_DB_NAME);
-        await seedMongoIfEmpty(db);
+        await ensureMongoBootstrap(db);
         globalCache._mongoClient = client;
         globalCache._mongoDb = db;
         globalCache._mongoLastError = undefined;
@@ -352,6 +257,34 @@ export const dbStore = {
   },
 
   // --- USERS ---
+  async ensureAdminSeeded(): Promise<void> {
+    const db = await getMongoDb();
+    if (db) {
+      const usersCol = db.collection<StoredUser>('users');
+      const adminCount = await usersCol.countDocuments({ role: 'admin' });
+      if (adminCount === 0) {
+        const envAdmin = buildEnvAdmin();
+        if (envAdmin) {
+          const existing = await usersCol.findOne({ email: envAdmin.email });
+          if (!existing) {
+            await usersCol.insertOne(envAdmin);
+          }
+        }
+      }
+      return;
+    }
+    readLocalDb();
+  },
+
+  async hasAnyAdmin(): Promise<boolean> {
+    const db = await getMongoDb();
+    if (db) {
+      return (await db.collection<StoredUser>('users').countDocuments({ role: 'admin' })) > 0;
+    }
+    const local = readLocalDb();
+    return local.users.some((u) => u.role === 'admin');
+  },
+
   async findUserByEmail(email: string): Promise<StoredUser | null> {
     const normalized = email.trim().toLowerCase();
     const db = await getMongoDb();

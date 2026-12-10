@@ -23,6 +23,8 @@ import {
   SHeader,
   SModalSheet,
   SSegmentedControl,
+  SSkeleton,
+  SSkeletonGroup,
   SStatusBadge,
   STextField,
   triggerHaptic,
@@ -111,8 +113,46 @@ export default function OrderDetailScreen() {
     return (
       <View style={styles.root}>
         <SHeader title="Order Details" onBack={() => router.back()} />
-        <View style={[styles.curvedSheet, styles.center]}>
-          <ActivityIndicator size="large" color={SteadfastTheme.primary} />
+        <View style={styles.curvedSheet}>
+          <ScrollView
+            contentContainerStyle={{ padding: SteadfastTheme.space.lg, gap: 12, paddingBottom: 32 }}
+            showsVerticalScrollIndicator={false}
+          >
+            <SSkeletonGroup style={{ gap: 12 }}>
+              <SCard>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <View style={{ gap: 6, flex: 1 }}>
+                    <SSkeleton width={110} height={22} radius={999} />
+                    <SSkeleton width="58%" height={18} radius={6} />
+                    <SSkeleton width="40%" height={13} radius={5} />
+                  </View>
+                  <SSkeleton width={82} height={26} radius={8} />
+                </View>
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
+                  <SSkeleton height={40} radius={SteadfastTheme.radius.sm} style={{ flex: 1 }} />
+                  <SSkeleton height={40} radius={SteadfastTheme.radius.sm} style={{ flex: 1 }} />
+                </View>
+              </SCard>
+
+              <SCard>
+                <SSkeleton width={130} height={14} radius={5} style={{ marginBottom: 12 }} />
+                <View style={{ gap: 10 }}>
+                  <SSkeleton width="72%" height={15} radius={6} />
+                  <SSkeleton width="52%" height={14} radius={5} />
+                  <SSkeleton width="94%" height={13} radius={5} />
+                  <SSkeleton width="68%" height={13} radius={5} />
+                </View>
+              </SCard>
+
+              <SCard>
+                <SSkeleton width={100} height={14} radius={5} style={{ marginBottom: 12 }} />
+                <View style={{ gap: 8 }}>
+                  <SSkeleton width="80%" height={14} radius={5} />
+                  <SSkeleton width="55%" height={13} radius={5} />
+                </View>
+              </SCard>
+            </SSkeletonGroup>
+          </ScrollView>
         </View>
       </View>
     );

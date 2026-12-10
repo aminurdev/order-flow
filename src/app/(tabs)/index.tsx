@@ -24,6 +24,8 @@ import {
   SInlineError,
   SModalSheet,
   SPressableScale,
+  SSkeleton,
+  SSkeletonGroup,
   SStatusBadge,
   SteadfastLogoMark,
   triggerHaptic,
@@ -346,6 +348,53 @@ const OrderCard = memo(function OrderCard({
         </View>
       ) : null}
     </Pressable>
+  );
+});
+
+const OrderCardSkeleton = memo(function OrderCardSkeleton() {
+  return (
+    <View style={styles.orderCard}>
+      <View style={styles.cardHeader}>
+        <SSkeleton width={38} height={38} radius={12} />
+        <View style={{ flex: 1, gap: 6 }}>
+          <SSkeleton width="62%" height={15} radius={6} />
+          <SSkeleton width="42%" height={12} radius={5} />
+        </View>
+        <View style={styles.codBlock}>
+          <SSkeleton width={68} height={17} radius={6} />
+          <SSkeleton width={64} height={22} radius={999} />
+        </View>
+      </View>
+
+      <View style={styles.detailsSurface}>
+        <View style={styles.detailRow}>
+          <SSkeleton width={24} height={24} radius={7} />
+          <View style={{ flex: 1 }}>
+            <SSkeleton width="48%" height={13} radius={5} />
+          </View>
+          <View style={styles.miniIconActions}>
+            <SSkeleton width={30} height={30} radius={10} />
+            <SSkeleton width={30} height={30} radius={10} />
+          </View>
+        </View>
+        <View style={styles.detailRow}>
+          <SSkeleton width={24} height={24} radius={7} />
+          <View style={{ flex: 1, gap: 5 }}>
+            <SSkeleton width="88%" height={12} radius={5} />
+            <SSkeleton width="58%" height={12} radius={5} />
+          </View>
+        </View>
+        <View style={styles.detailRow}>
+          <SSkeleton width={24} height={24} radius={7} />
+          <SSkeleton width="60%" height={12} radius={5} />
+        </View>
+      </View>
+
+      <View style={styles.cardFooter}>
+        <SSkeleton height={35} radius={SteadfastTheme.radius.sm} style={{ flex: 1 }} />
+        <SSkeleton height={35} radius={SteadfastTheme.radius.sm} style={{ flex: 1.35 }} />
+      </View>
+    </View>
   );
 });
 
@@ -748,7 +797,7 @@ export default function OrdersScreen() {
             style={styles.quickTileWrap}
             onPress={() => {
               triggerHaptic('light');
-              router.push('/courier');
+              router.push('/(tabs)/courier');
             }}
           >
             <View style={styles.quickTile}>
@@ -1006,7 +1055,7 @@ export default function OrdersScreen() {
           accessibilityLabel="SteadFast Courier Hub"
           onPress={() => {
             triggerHaptic('light');
-            router.push('/courier');
+            router.push('/(tabs)/courier');
           }}
           style={({ pressed }) => [
             styles.headerIconBtn,
@@ -1021,10 +1070,18 @@ export default function OrdersScreen() {
       {/* Curved Off-White Content Sheet overlapping Emerald Header */}
       <View style={styles.curvedSheet}>
         {!hasLoadedOrders && loadingOrders ? (
-          <View style={styles.initialLoader}>
-            <ActivityIndicator size="large" color={SteadfastTheme.primary} />
-            <Text style={styles.loaderText}>Loading orders…</Text>
-          </View>
+          <ScrollView
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+          >
+            {renderHeader()}
+            <SSkeletonGroup>
+              <OrderCardSkeleton />
+              <OrderCardSkeleton />
+              <OrderCardSkeleton />
+              <OrderCardSkeleton />
+            </SSkeletonGroup>
+          </ScrollView>
         ) : (
           <FlatList
             data={filtered}

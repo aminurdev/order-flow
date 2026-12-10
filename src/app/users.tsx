@@ -7,6 +7,7 @@ import {
   Platform,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Switch,
   Text,
@@ -18,6 +19,8 @@ import {
   SHeader,
   SModalSheet,
   SSegmentedControl,
+  SSkeleton,
+  SSkeletonGroup,
   SStatusBadge,
   STextField,
   triggerHaptic,
@@ -189,6 +192,25 @@ export default function TeamUsersScreen() {
       />
 
       <View style={styles.curvedSheet}>
+        {loading && users.length === 0 ? (
+          <ScrollView
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+          >
+            <SSkeletonGroup>
+              {[0, 1, 2, 3].map((i) => (
+                <View key={i} style={styles.userCard}>
+                  <SSkeleton width={44} height={44} radius={22} />
+                  <View style={{ flex: 1, gap: 5 }}>
+                    <SSkeleton width="56%" height={15} radius={6} />
+                    <SSkeleton width="68%" height={12} radius={5} />
+                    <SSkeleton width={72} height={22} radius={999} style={{ marginTop: 2 }} />
+                  </View>
+                </View>
+              ))}
+            </SSkeletonGroup>
+          </ScrollView>
+        ) : (
         <FlatList
           data={users}
           keyExtractor={(item) => item._id}
@@ -268,6 +290,7 @@ export default function TeamUsersScreen() {
             </Pressable>
           )}
         />
+        )}
       </View>
 
       <SModalSheet

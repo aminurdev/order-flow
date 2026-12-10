@@ -1,6 +1,5 @@
 import { MaterialIcons } from '@expo/vector-icons';
-import { router } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -16,10 +15,8 @@ import {
   SCard,
   SFilterPill,
   SHeader,
-  SModalSheet,
   SSegmentedControl,
   SStatusBadge,
-  STextField,
   triggerHaptic,
 } from '@/components/steadfast-ui';
 import {
@@ -49,7 +46,6 @@ export default function SteadFastScreen() {
     loadingBalance,
     refreshBalance,
     refreshOrders,
-    updateSettings,
     showToast,
   } = useApp();
 
@@ -81,28 +77,6 @@ export default function SteadFastScreen() {
   const [payments, setPayments] = useState<SteadFastPayment[]>([]);
 
   const [syncingAll, setSyncingAll] = useState(false);
-
-  const [apiSheetOpen, setApiSheetOpen] = useState(false);
-  const [apiKey, setApiKey] = useState(settings.steadfastApiKey || '');
-  const [secretKey, setSecretKey] = useState(settings.steadfastSecretKey || '');
-  const [baseUrl, setBaseUrl] = useState(
-    settings.steadfastBaseUrl || 'https://portal.packzy.com/api/v1'
-  );
-  const [invoicePrefix, setInvoicePrefix] = useState(settings.invoicePrefix || 'ORD');
-  const [deliveryCharge, setDeliveryCharge] = useState(
-    String(settings.defaultDeliveryCharge ?? 0)
-  );
-  const [savingApi, setSavingApi] = useState(false);
-
-  useEffect(() => {
-    if (isAdmin) {
-      setApiKey(settings.steadfastApiKey || '');
-      setSecretKey(settings.steadfastSecretKey || '');
-      setBaseUrl(settings.steadfastBaseUrl || 'https://portal.packzy.com/api/v1');
-      setInvoicePrefix(settings.invoicePrefix || 'ORD');
-      setDeliveryCharge(String(settings.defaultDeliveryCharge ?? 0));
-    }
-  }, [settings, isAdmin]);
 
   const handlePing = async () => {
     setPinging(true);
@@ -209,26 +183,6 @@ export default function SteadFastScreen() {
     }
   };
 
-  const handleSaveApiKeys = async () => {
-    setSavingApi(true);
-    try {
-      await updateSettings({
-        steadfastApiKey: apiKey.trim(),
-        steadfastSecretKey: secretKey.trim(),
-        steadfastBaseUrl: baseUrl.trim() || 'https://portal.packzy.com/api/v1',
-        invoicePrefix: invoicePrefix.trim() || 'ORD',
-        defaultDeliveryCharge: Math.max(0, Number(deliveryCharge) || 0),
-      });
-      triggerHaptic('success');
-      setApiSheetOpen(false);
-      showToast('SteadFast API keys saved', 'success');
-    } catch (err: any) {
-      showToast(err?.message || 'Could not save API keys', 'error');
-    } finally {
-      setSavingApi(false);
-    }
-  };
-
   const handleSwitchTab = (next: HubTab) => {
     setTab(next);
     if (next === 'overview' && !parcelStates && settings.hasSteadfastCredentials) {
@@ -244,31 +198,13 @@ export default function SteadFastScreen() {
   return (
     <View style={styles.root}>
       <SHeader
-        title="SteadFast Hub"
+        title="Courier"
         subtitle={
           !isAdmin
             ? 'Delivery risk check & parcel tracking'
             : settings.hasSteadfastCredentials
-            ? 'API v1 connected'
-            : 'Configure API keys to unlock live tools'
-        }
-        onBack={() => router.back()}
-        rightSlot={
-          isAdmin ? (
-            <Pressable
-              onPress={() => {
-                triggerHaptic('light');
-                setApiSheetOpen(true);
-              }}
-              style={({ pressed }) => [
-                styles.headerKeyPill,
-                pressed && { opacity: 0.8 },
-              ]}
-            >
-              <MaterialIcons name="vpn-key" size={15} color={SteadfastTheme.primaryDark} />
-              <Text style={styles.headerKeyText}>API Keys</Text>
-            </Pressable>
-          ) : null
+            ? 'SteadFast API v1 connected'
+            : 'Configure SteadFast API keys in Profile'
         }
       />
 
@@ -733,58 +669,6 @@ export default function SteadFastScreen() {
           )}
         </ScrollView>
       </View>
-
-      {/* Admin SteadFast API Configuration Sheet */}
-      <SModalSheet
-        visible={apiSheetOpen}
-        title="SteadFast API Keys"
-        subtitle="From SteadFast Courier portal (API v1)"
-        onClose={() => setApiSheetOpen(false)}
-      >
-        <STextField
-          label="Api-Key"
-          placeholder="Paste Api-Key"
-          value={apiKey}
-          onChangeText={setApiKey}
-          autoCapitalize="none"
-        />
-        <STextField
-          label="Secret-Key"
-          placeholder="Paste Secret-Key"
-          value={secretKey}
-          onChangeText={setSecretKey}
-          autoCapitalize="none"
-          secureTextEntry
-        />
-        <STextField
-          label="Base URL"
-          value={baseUrl}
-          onChangeText={setBaseUrl}
-          autoCapitalize="none"
-        />
-        <View style={styles.twoCol}>
-          <STextField
-            label="Invoice Prefix"
-            value={invoicePrefix}
-            onChangeText={setInvoicePrefix}
-            containerStyle={{ flex: 1 }}
-          />
-          <STextField
-            label="Delivery Charge (৳)"
-            value={deliveryCharge}
-            onChangeText={setDeliveryCharge}
-            keyboardType="numeric"
-            containerStyle={{ flex: 1 }}
-          />
-        </View>
-        <SButton
-          label="Save API Settings"
-          icon="check-circle"
-          loading={savingApi}
-          onPress={handleSaveApiKeys}
-          style={{ marginTop: 6 }}
-        />
-      </SModalSheet>
     </View>
   );
 }

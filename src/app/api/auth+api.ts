@@ -32,8 +32,17 @@ export async function POST(request: Request) {
       return errorResponse('Email and password are required.', 400);
     }
 
+    await dbStore.ensureAdminSeeded();
+
     const stored = await dbStore.findUserByEmail(email);
     if (!stored) {
+      const hasAdmin = await dbStore.hasAnyAdmin();
+      if (!hasAdmin) {
+        return errorResponse(
+          'No admin account exists yet. Set ADMIN_EMAIL and ADMIN_PASSWORD in .env and restart the server.',
+          503
+        );
+      }
       return errorResponse('Invalid email or password.', 401);
     }
     if (!stored.active) {

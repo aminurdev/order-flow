@@ -15,22 +15,23 @@ import { SteadfastTheme } from '@/constants/steadfast-theme';
 import { useApp } from '@/context/AppContext';
 import {
   SButton,
-  SSegmentedControl,
+  SModalSheet,
   STextField,
   SteadfastLogoMark,
   triggerHaptic,
 } from './steadfast-ui';
 
-type LoginPortalRole = 'admin' | 'staff';
-
 export function LoginScreen() {
-  const { login } = useApp();
-  const [roleTab, setRoleTab] = useState<LoginPortalRole>('admin');
+  const { login, apiBaseUrl, saveApiUrl } = useApp();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  const [serverModalOpen, setServerModalOpen] = useState(false);
+  const [serverUrlInput, setServerUrlInput] = useState(apiBaseUrl);
+  const [savingServer, setSavingServer] = useState(false);
 
   const handleSignIn = async () => {
     setError('');
@@ -51,17 +52,31 @@ export function LoginScreen() {
     }
   };
 
-  const fillDemo = (target: LoginPortalRole) => {
-    triggerHaptic('selection');
-    setRoleTab(target);
-    if (target === 'admin') {
-      setEmail('admin@orderflow.app');
-      setPassword('admin123');
-    } else {
-      setEmail('agent@orderflow.app');
-      setPassword('agent123');
+  const openServerConfig = () => {
+    setServerUrlInput(apiBaseUrl);
+    setServerModalOpen(true);
+  };
+
+  const handleSaveServerUrl = async () => {
+    setSavingServer(true);
+    try {
+      await saveApiUrl(serverUrlInput);
+      setError('');
+      setServerModalOpen(false);
+    } finally {
+      setSavingServer(false);
     }
-    setError('');
+  };
+
+  const handleResetServerUrl = async () => {
+    setSavingServer(true);
+    try {
+      await saveApiUrl('');
+      setError('');
+      setServerModalOpen(false);
+    } finally {
+      setSavingServer(false);
+    }
   };
 
   return (
@@ -78,7 +93,6 @@ export function LoginScreen() {
             entering={FadeIn.duration(260).reduceMotion(ReduceMotion.System)}
             style={styles.wrap}
           >
-            {/* SteadFast-inspired Centered Emblem & Welcome */}
             <View style={styles.brandBlock}>
               <SteadfastLogoMark size={62} />
               <Text style={styles.title}>Login</Text>
@@ -86,17 +100,6 @@ export function LoginScreen() {
                 Manage your orders, parcels & SteadFast deliveries.
               </Text>
             </View>
-
-            {/* Sliding Role Switcher (matching SteadFast Merchant / Moderator switcher) */}
-            <SSegmentedControl<LoginPortalRole>
-              value={roleTab}
-              onChange={setRoleTab}
-              options={[
-                { key: 'admin', label: 'Admin', icon: 'storefront' },
-                { key: 'staff', label: 'Staff Agent', icon: 'badge' },
-              ]}
-              style={{ marginBottom: 20 }}
-            />
 
             {error ? (
               <View style={styles.errorBox}>
@@ -136,46 +139,71 @@ export function LoginScreen() {
               />
 
               <SButton
-                label={roleTab === 'admin' ? 'Login as Admin' : 'Login as Staff Agent'}
+                label="Login"
                 onPress={handleSignIn}
                 loading={loading}
                 style={{ marginTop: 8 }}
               />
             </View>
 
-            {/* Clean Demo Quick-Fill Strip */}
-            <View style={styles.demoCard}>
-              <Text style={styles.demoHint}>Quick fill demo account</Text>
-              <View style={styles.demoRow}>
+            <View style={styles.footerWrap}>
+              {Platform.OS !== 'web' ? (
                 <Pressable
-                  onPress={() => fillDemo('admin')}
+                  onPress={openServerConfig}
                   style={({ pressed }) => [
-                    styles.demoPill,
-                    pressed && { opacity: 0.75 },
+                    styles.serverBtn,
+                    pressed && { opacity: 0.7 },
                   ]}
+                  hitSlop={8}
                 >
-                  <MaterialIcons name="storefront" size={14} color={SteadfastTheme.primaryDark} />
-                  <Text style={styles.demoPillText}>Admin</Text>
+                  <MaterialIcons name="dns" size={14} color={SteadfastTheme.onSurfaceVariant} />
+                  <Text style={styles.serverBtnText} numberOfLines={1}>
+                    Server: {apiBaseUrl || 'Default'}
+                  </Text>
                 </Pressable>
-                <Pressable
-                  onPress={() => fillDemo('staff')}
-                  style={({ pressed }) => [
-                    styles.demoPill,
-                    pressed && { opacity: 0.75 },
-                  ]}
-                >
-                  <MaterialIcons name="badge" size={14} color={SteadfastTheme.primaryDark} />
-                  <Text style={styles.demoPillText}>Staff</Text>
-                </Pressable>
-              </View>
-            </View>
+              ) : null}
 
-            <Text style={styles.footerNote}>
-              OrderFlow · SteadFast Order Management
-            </Text>
+              <Text style={styles.footerNote}>
+                OrderFlow · SteadFast Order Management
+              </Text>
+            </View>
           </Animated.View>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <SModalSheet
+        visible={serverModalOpen}
+        title="API Server URL"
+        subtitle="Point this app to your deployed EAS Hosting URL or local LAN server"
+        onClose={() => setServerModalOpen(false)}
+      >
+        <STextField
+          label="Server Base URL"
+          placeholder="https://your-app.expo.app or http://192.168.1.10:8081"
+          leftIcon="language"
+          value={serverUrlInput}
+          onChangeText={setServerUrlInput}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          helper="Leave blank and tap Reset to use the build default."
+        />
+        <SButton
+          label="Save Server URL"
+          icon="check-circle"
+          loading={savingServer}
+          onPress={handleSaveServerUrl}
+          style={{ marginTop: 6 }}
+        />
+        <SButton
+          label="Reset to Default"
+          variant="outlined"
+          compact
+          disabled={savingServer}
+          onPress={handleResetServerUrl}
+          style={{ marginTop: 10 }}
+        />
+      </SModalSheet>
     </SafeAreaView>
   );
 }
@@ -197,7 +225,7 @@ const styles = StyleSheet.create({
   },
   brandBlock: {
     alignItems: 'center',
-    marginBottom: 26,
+    marginBottom: 28,
   },
   title: {
     fontSize: 26,
@@ -234,45 +262,31 @@ const styles = StyleSheet.create({
   form: {
     width: '100%',
   },
-  demoCard: {
-    marginTop: 28,
-    paddingTop: 18,
-    borderTopWidth: 1,
-    borderTopColor: SteadfastTheme.divider,
-    flexDirection: 'row',
+  footerWrap: {
     alignItems: 'center',
-    justifyContent: 'space-between',
+    marginTop: 28,
     gap: 10,
   },
-  demoHint: {
-    fontSize: 12.5,
-    color: SteadfastTheme.muted,
-    fontWeight: '500',
-  },
-  demoRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  demoPill: {
+  serverBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 6,
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 6,
     borderRadius: SteadfastTheme.radius.pill,
-    backgroundColor: SteadfastTheme.primaryContainer,
+    backgroundColor: SteadfastTheme.surfaceSubtle,
     borderWidth: 1,
-    borderColor: SteadfastTheme.primaryBorder,
+    borderColor: SteadfastTheme.outlineVariant,
+    maxWidth: '100%',
   },
-  demoPillText: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: SteadfastTheme.primaryDark,
+  serverBtnText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: SteadfastTheme.onSurfaceVariant,
   },
   footerNote: {
     textAlign: 'center',
     fontSize: 12,
     color: SteadfastTheme.muted,
-    marginTop: 28,
   },
 });

@@ -27,7 +27,6 @@ export async function POST(request: Request) {
     const sku = String(body?.sku || '').trim();
     const price = Number(body?.price ?? 0);
     const category = String(body?.category || 'General').trim() || 'General';
-    const stock = Number(body?.stock ?? 0);
 
     if (!name) return errorResponse('Product name is required.', 400);
     if (Number.isNaN(price) || price < 0) {
@@ -41,7 +40,6 @@ export async function POST(request: Request) {
       sku: sku || `SKU-${Math.floor(1000 + Math.random() * 9000)}`,
       price,
       category,
-      stock: Number.isNaN(stock) ? 0 : Math.max(0, stock),
       active: body?.active !== false,
       createdAt: now,
       updatedAt: now,
@@ -74,10 +72,6 @@ export async function PATCH(request: Request) {
       patch.price = price;
     }
     if (typeof body.category === 'string') patch.category = body.category.trim() || 'General';
-    if (body.stock !== undefined) {
-      const stock = Number(body.stock);
-      if (!Number.isNaN(stock)) patch.stock = Math.max(0, stock);
-    }
     if (typeof body.active === 'boolean') patch.active = body.active;
 
     const updated = await dbStore.updateProduct(id, patch);

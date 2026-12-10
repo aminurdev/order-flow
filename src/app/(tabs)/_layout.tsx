@@ -1,5 +1,5 @@
 import { MaterialIcons } from '@expo/vector-icons';
-import { router, Tabs } from 'expo-router';
+import { Tabs } from 'expo-router';
 import React, { ComponentProps, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
@@ -162,8 +162,8 @@ function SteadfastTabBar({
       <TabButton
         icon="local-shipping"
         label="Courier"
-        active={false}
-        onPress={() => router.push('/courier')}
+        active={activeRoute === 'courier'}
+        onPress={() => navigateTab('courier')}
       />
       <TabButton
         icon="person"
@@ -187,6 +187,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="index" options={{ title: 'Orders' }} />
       <Tabs.Screen name="create" options={{ title: 'New Order' }} />
       <Tabs.Screen name="products" options={{ title: 'Products' }} />
+      <Tabs.Screen name="courier" options={{ title: 'Courier' }} />
       <Tabs.Screen name="settings" options={{ title: 'Profile' }} />
     </Tabs>
   );

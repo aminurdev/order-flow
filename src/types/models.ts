@@ -17,7 +17,6 @@ export interface Product {
   sku: string;
   price: number;
   category: string;
-  stock: number;
   active: boolean;
   createdAt: string;
   updatedAt: string;

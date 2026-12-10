@@ -24,6 +24,7 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
+  withRepeat,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
@@ -975,6 +976,76 @@ export function SModalSheet({
         </Animated.View>
       </KeyboardAvoidingView>
     </Modal>
+  );
+}
+
+/**
+ * Synchronized, GPU-only opacity pulse wrapper for skeleton loaders.
+ * Animates only opacity (0.55 <-> 1.0) on a single shared value so bones stay
+ * completely steady with zero layout shift or trembling.
+ */
+export function SSkeletonGroup({
+  children,
+  style,
+}: {
+  children: React.ReactNode;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const reduced = useReducedMotion();
+  const opacity = useSharedValue(1);
+
+  useEffect(() => {
+    if (reduced) {
+      opacity.set(0.75);
+      return;
+    }
+    opacity.set(
+      withRepeat(
+        withTiming(0.5, {
+          duration: 950,
+          easing: EASE_IN_OUT,
+          reduceMotion: ReduceMotion.System,
+        }),
+        -1,
+        true
+      )
+    );
+  }, [opacity, reduced]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    opacity: opacity.get(),
+  }));
+
+  return <Animated.View style={[style, animStyle]}>{children}</Animated.View>;
+}
+
+/**
+ * Fixed-dimension skeleton placeholder block. Use inside SSkeletonGroup.
+ */
+export function SSkeleton({
+  width,
+  height,
+  radius = 8,
+  style,
+}: {
+  width?: number | `${number}%`;
+  height: number;
+  radius?: number;
+  style?: StyleProp<ViewStyle>;
+}) {
+  return (
+    <View
+      style={[
+        {
+          width,
+          height,
+          borderRadius: radius,
+          borderCurve: 'continuous',
+          backgroundColor: SteadfastTheme.surfaceContainerHigh,
+        },
+        style,
+      ]}
+    />
   );
 }
 

@@ -1,7 +1,6 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import React, { useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   FlatList,
   Pressable,
@@ -20,6 +19,8 @@ import {
   SHeader,
   SInlineError,
   SModalSheet,
+  SSkeleton,
+  SSkeletonGroup,
   SStatusBadge,
   STextField,
   triggerHaptic,
@@ -49,7 +50,6 @@ export default function ProductsScreen() {
   const [sku, setSku] = useState('');
   const [price, setPrice] = useState('');
   const [category, setCategory] = useState('');
-  const [stock, setStock] = useState('0');
   const [active, setActive] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -69,12 +69,7 @@ export default function ProductsScreen() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
-      if (categoryFilter === 'low_stock' && !(p.active && p.stock <= 5)) return false;
-      if (
-        categoryFilter !== 'all' &&
-        categoryFilter !== 'low_stock' &&
-        p.category.trim() !== categoryFilter
-      ) {
+      if (categoryFilter !== 'all' && p.category.trim() !== categoryFilter) {
         return false;
       }
       if (!q) return true;
@@ -93,7 +88,6 @@ export default function ProductsScreen() {
     setSku('');
     setPrice('');
     setCategory('');
-    setStock('10');
     setActive(true);
     setModalOpen(true);
   };
@@ -106,7 +100,6 @@ export default function ProductsScreen() {
     setSku(prod.sku);
     setPrice(String(prod.price));
     setCategory(prod.category);
-    setStock(String(prod.stock));
     setActive(prod.active);
     setModalOpen(true);
   };
@@ -131,7 +124,6 @@ export default function ProductsScreen() {
           sku: sku.trim(),
           price: parsedPrice,
           category: category.trim() || 'General',
-          stock: Math.max(0, Number(stock) || 0),
           active,
         });
         showToast('Product updated', 'success');
@@ -141,7 +133,6 @@ export default function ProductsScreen() {
           sku: sku.trim(),
           price: parsedPrice,
           category: category.trim() || 'General',
-          stock: Math.max(0, Number(stock) || 0),
           active,
         });
         showToast('Product added', 'success');
@@ -236,11 +227,6 @@ export default function ProductsScreen() {
                 selected={categoryFilter === 'all'}
                 onPress={() => setCategoryFilter('all')}
               />
-              <SFilterPill
-                label="Low Stock"
-                selected={categoryFilter === 'low_stock'}
-                onPress={() => setCategoryFilter('low_stock')}
-              />
               {categories.map((cat) => (
                 <SFilterPill
                   key={cat}
@@ -258,9 +244,26 @@ export default function ProductsScreen() {
         ) : null}
 
         {!hasLoadedProducts && loadingProducts ? (
-          <View style={styles.centerLoader}>
-            <ActivityIndicator size="large" color={SteadfastTheme.primary} />
-          </View>
+          <ScrollView
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+          >
+            <SSkeletonGroup>
+              {[0, 1, 2, 3, 4, 5].map((i) => (
+                <View key={i} style={styles.prodCard}>
+                  <SSkeleton width={42} height={42} radius={12} />
+                  <View style={{ flex: 1, gap: 5 }}>
+                    <SSkeleton width="64%" height={15} radius={6} />
+                    <SSkeleton width="42%" height={12} radius={5} />
+                    <SSkeleton width={56} height={22} radius={999} style={{ marginTop: 2 }} />
+                  </View>
+                  <View style={{ alignItems: 'flex-end', gap: 6 }}>
+                    <SSkeleton width={64} height={17} radius={6} />
+                  </View>
+                </View>
+              ))}
+            </SSkeletonGroup>
+          </ScrollView>
         ) : (
           <FlatList
             data={filtered}
@@ -310,26 +313,18 @@ export default function ProductsScreen() {
               />
             }
             renderItem={({ item }) => {
-              const isLow = item.active && item.stock <= 5;
-              const stockBadge = !item.active
+              const statusBadge = item.active
                 ? {
+                    label: 'Active',
+                    color: SteadfastTheme.success,
+                    bg: SteadfastTheme.successContainer,
+                    border: SteadfastTheme.successBorder,
+                  }
+                : {
                     label: 'Inactive',
                     color: SteadfastTheme.muted,
                     bg: SteadfastTheme.surfaceVariant,
                     border: SteadfastTheme.outline,
-                  }
-                : isLow
-                ? {
-                    label: `${item.stock} left`,
-                    color: SteadfastTheme.warning,
-                    bg: SteadfastTheme.warningContainer,
-                    border: SteadfastTheme.warningBorder,
-                  }
-                : {
-                    label: `${item.stock} in stock`,
-                    color: SteadfastTheme.success,
-                    bg: SteadfastTheme.successContainer,
-                    border: SteadfastTheme.successBorder,
                   };
 
               return (
@@ -367,10 +362,10 @@ export default function ProductsScreen() {
                     </Text>
                     <View style={{ marginTop: 6, flexDirection: 'row' }}>
                       <SStatusBadge
-                        label={stockBadge.label}
-                        color={stockBadge.color}
-                        bg={stockBadge.bg}
-                        border={stockBadge.border}
+                        label={statusBadge.label}
+                        color={statusBadge.color}
+                        bg={statusBadge.bg}
+                        border={statusBadge.border}
                       />
                     </View>
                   </View>
@@ -406,24 +401,13 @@ export default function ProductsScreen() {
           value={name}
           onChangeText={setName}
         />
-        <View style={styles.twoCol}>
-          <STextField
-            label="Price (৳)"
-            placeholder="1450"
-            value={price}
-            onChangeText={setPrice}
-            keyboardType="numeric"
-            containerStyle={{ flex: 1 }}
-          />
-          <STextField
-            label="Stock"
-            placeholder="50"
-            value={stock}
-            onChangeText={setStock}
-            keyboardType="numeric"
-            containerStyle={{ flex: 1 }}
-          />
-        </View>
+        <STextField
+          label="Price (৳)"
+          placeholder="1450"
+          value={price}
+          onChangeText={setPrice}
+          keyboardType="numeric"
+        />
         <View style={styles.twoCol}>
           <STextField
             label="SKU (optional)"

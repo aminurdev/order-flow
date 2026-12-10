@@ -15,7 +15,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EASE_OUT, SteadfastTheme } from '@/constants/steadfast-theme';
-import { api, setApiAuthToken } from '@/services/api';
+import { api, getApiBaseUrl, setApiAuthToken, setCustomApiUrl } from '@/services/api';
 import { tokenStorage } from '@/services/token-storage';
 import {
   AppSettings,
@@ -55,9 +55,11 @@ interface AppContextValue {
   productsError: string | null;
   steadfastBalance: number | null;
   loadingBalance: boolean;
+  apiBaseUrl: string;
 
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  saveApiUrl: (url: string) => Promise<void>;
   refreshAll: () => Promise<void>;
   refreshOrders: () => Promise<void>;
   refreshProducts: () => Promise<void>;
@@ -106,6 +108,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [steadfastBalance, setSteadfastBalance] = useState<number | null>(null);
   const [loadingBalance, setLoadingBalance] = useState(false);
+  const [apiBaseUrl, setApiBaseUrl] = useState<string>(() => getApiBaseUrl());
 
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -191,6 +194,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     (async () => {
       try {
+        const savedApiUrl = await tokenStorage.getApiUrl().catch(() => null);
+        if (savedApiUrl) {
+          setCustomApiUrl(savedApiUrl);
+          if (active) setApiBaseUrl(getApiBaseUrl());
+        }
+
         const storedToken = await tokenStorage.getToken();
         if (storedToken) {
           setApiAuthToken(storedToken);
@@ -199,7 +208,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setUser(session.user);
           setSettings(session.settings);
           setHealth(session.health);
+          setIsBooting(false);
 
+          setLoadingOrders(true);
+          setLoadingProducts(true);
           const [orderList, productList] = await Promise.all([
             api.listOrders().catch((e) => {
               if (active) setOrdersError(e?.message || 'Could not load orders');
@@ -219,6 +231,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             setProducts(productList);
             setHasLoadedProducts(true);
           }
+          setLoadingOrders(false);
+          setLoadingProducts(false);
         } else {
           const h = await api.getHealth().catch(() => null);
           if (active && h) setHealth(h);
@@ -235,6 +249,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  const saveApiUrl = useCallback(
+    async (url: string) => {
+      const cleaned = url.trim().replace(/\/+$/, '');
+      if (cleaned) {
+        await tokenStorage.setApiUrl(cleaned);
+        setCustomApiUrl(cleaned);
+      } else {
+        await tokenStorage.removeApiUrl();
+        setCustomApiUrl(null);
+      }
+      setApiBaseUrl(getApiBaseUrl());
+      showToast(cleaned ? 'Server URL saved' : 'Reset to default server URL', 'info');
+    },
+    [showToast]
+  );
+
   const login = useCallback(
     async (email: string, password: string) => {
       const res = await api.login(email, password);
@@ -243,16 +273,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setUser(res.user);
       setSettings(res.settings);
       setHealth(res.health);
-
-      const [orderList, productList] = await Promise.all([
-        api.listOrders().catch(() => []),
-        api.listProducts().catch(() => []),
-      ]);
-      setOrders(orderList);
-      setHasLoadedOrders(true);
-      setProducts(productList);
-      setHasLoadedProducts(true);
       showToast(`Welcome, ${res.user.name}`, 'success');
+
+      setLoadingOrders(true);
+      setLoadingProducts(true);
+      Promise.all([
+        api.listOrders().then((list) => {
+          setOrders(list);
+          setHasLoadedOrders(true);
+        }).catch((e) => {
+          setOrdersError(e?.message || 'Could not load orders');
+        }).finally(() => setLoadingOrders(false)),
+        api.listProducts().then((list) => {
+          setProducts(list);
+          setHasLoadedProducts(true);
+        }).catch((e) => {
+          setProductsError(e?.message || 'Could not load products');
+        }).finally(() => setLoadingProducts(false)),
+      ]);
     },
     [showToast]
   );
@@ -293,8 +331,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         productsError,
         steadfastBalance,
         loadingBalance,
+        apiBaseUrl,
         login,
         logout,
+        saveApiUrl,
         refreshAll,
         refreshOrders,
         refreshProducts,

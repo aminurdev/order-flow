@@ -30,6 +30,10 @@ export function setCustomApiUrl(url: string | null) {
   customApiUrl = url ? url.trim().replace(/\/+$/, '') : null;
 }
 
+export function getCustomApiUrl(): string | null {
+  return customApiUrl;
+}
+
 export function getApiBaseUrl(): string {
   if (customApiUrl) return customApiUrl;
   const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
@@ -84,7 +88,7 @@ async function apiRequest<T = any>(
     });
   } catch (err: any) {
     throw new Error(
-      `Cannot reach app API (${url}). Make sure Expo server is running. ${err?.message || ''}`.trim()
+      `Cannot reach API server (${url}). Check that your server is running or update Server URL. ${err?.message || ''}`.trim()
     );
   }
 
@@ -185,7 +189,6 @@ export const api = {
     sku: string;
     price: number;
     category: string;
-    stock: number;
     active?: boolean;
   }): Promise<Product> {
     const res = await apiRequest<{ data: Product }>('/api/products', {
@@ -201,7 +204,6 @@ export const api = {
     sku?: string;
     price?: number;
     category?: string;
-    stock?: number;
     active?: boolean;
   }): Promise<Product> {
     const res = await apiRequest<{ data: Product }>('/api/products', {

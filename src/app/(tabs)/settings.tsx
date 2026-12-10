@@ -1,7 +1,7 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -19,10 +19,12 @@ import {
   SModalSheet,
   SSegmentedControl,
   SStatusBadge,
+  STextField,
   triggerHaptic,
 } from '@/components/steadfast-ui';
-import { SteadfastTheme } from '@/constants/steadfast-theme';
+import { formatBDT, SteadfastTheme } from '@/constants/steadfast-theme';
 import { useApp } from '@/context/AppContext';
+import { api } from '@/services/api';
 import {
   LineFieldKey,
   OrderInputMode,
@@ -43,6 +45,9 @@ export default function SettingsScreen() {
     isAdmin,
     settings,
     health,
+    orders,
+    products,
+    apiBaseUrl,
     updateSettings,
     refreshHealth,
     logout,
@@ -62,12 +67,103 @@ export default function SettingsScreen() {
   );
   const [saving, setSaving] = useState(false);
 
+  // SteadFast API configuration sheet state
+  const [apiSheetOpen, setApiSheetOpen] = useState(false);
+  const [apiKey, setApiKey] = useState(settings.steadfastApiKey || '');
+  const [secretKey, setSecretKey] = useState(settings.steadfastSecretKey || '');
+  const [showSecret, setShowSecret] = useState(false);
+  const [baseUrl, setBaseUrl] = useState(
+    settings.steadfastBaseUrl || 'https://portal.packzy.com/api/v1'
+  );
+  const [invoicePrefix, setInvoicePrefix] = useState(settings.invoicePrefix || 'ORD');
+  const [deliveryCharge, setDeliveryCharge] = useState(
+    String(settings.defaultDeliveryCharge ?? 0)
+  );
+  const [savingApi, setSavingApi] = useState(false);
+  const [pingingApi, setPingingApi] = useState(false);
+
+  // Database stats & info bottom sheet state
+  const [dbSheetOpen, setDbSheetOpen] = useState(false);
+  const [refreshingDb, setRefreshingDb] = useState(false);
+
   useEffect(() => {
     setDefaultMode(settings.defaultOrderInputMode);
     setProductMode(settings.productInputMode);
     setLineOrder(settings.lineByLineOrder);
     setAutoCalcCod(settings.autoCalculateCodFromProducts);
-  }, [settings]);
+    if (isAdmin) {
+      setApiKey(settings.steadfastApiKey || '');
+      setSecretKey(settings.steadfastSecretKey || '');
+      setBaseUrl(settings.steadfastBaseUrl || 'https://portal.packzy.com/api/v1');
+      setInvoicePrefix(settings.invoicePrefix || 'ORD');
+      setDeliveryCharge(String(settings.defaultDeliveryCharge ?? 0));
+    }
+  }, [settings, isAdmin]);
+
+  const orderStats = useMemo(() => {
+    let pending = 0;
+    let placed = 0;
+    let totalCod = 0;
+    for (const o of orders) {
+      if (o.status === 'placed') placed++;
+      else pending++;
+      totalCod += Number(o.cod_amount || 0);
+    }
+    return { pending, placed, totalCod };
+  }, [orders]);
+
+  const handleSaveApiConfig = async () => {
+    setSavingApi(true);
+    try {
+      await updateSettings({
+        steadfastApiKey: apiKey.trim(),
+        steadfastSecretKey: secretKey.trim(),
+        steadfastBaseUrl: baseUrl.trim() || 'https://portal.packzy.com/api/v1',
+        invoicePrefix: invoicePrefix.trim() || 'ORD',
+        defaultDeliveryCharge: Math.max(0, Number(deliveryCharge) || 0),
+      });
+      triggerHaptic('success');
+      setApiSheetOpen(false);
+      showToast('SteadFast API configuration saved', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not save API configuration', 'error');
+    } finally {
+      setSavingApi(false);
+    }
+  };
+
+  const handleTestApiPing = async () => {
+    setPingingApi(true);
+    try {
+      const res = await api.steadfastPing();
+      triggerHaptic('success');
+      showToast(`SteadFast API reachable (${res.version})`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not reach SteadFast API', 'error');
+    } finally {
+      setPingingApi(false);
+    }
+  };
+
+  const openDbSheet = async () => {
+    setDbSheetOpen(true);
+    setRefreshingDb(true);
+    try {
+      await refreshHealth();
+    } finally {
+      setRefreshingDb(false);
+    }
+  };
+
+  const handleRefreshDb = async () => {
+    setRefreshingDb(true);
+    try {
+      await refreshHealth();
+      showToast('Database stats refreshed', 'info');
+    } finally {
+      setRefreshingDb(false);
+    }
+  };
 
   const moveLineField = (index: number, direction: -1 | 1) => {
     const nextIdx = index + direction;
@@ -149,12 +245,12 @@ export default function SettingsScreen() {
           {isAdmin ? (
             <View style={styles.groupCard}>
               <SListRow
-                icon="local-shipping"
-                title="SteadFast Courier"
+                icon="vpn-key"
+                title="SteadFast API"
                 subtitle={
                   settings.hasSteadfastCredentials
-                    ? 'Balance, Risk Check, Tracking & Analytics'
-                    : 'Tap to add API Key & Secret Key'
+                    ? 'API Key & Secret configured · Tap to edit'
+                    : 'Tap to configure API Key & Secret Key'
                 }
                 rightSlot={
                   <SStatusBadge
@@ -176,7 +272,7 @@ export default function SettingsScreen() {
                     }
                   />
                 }
-                onPress={() => router.push('/courier')}
+                onPress={() => setApiSheetOpen(true)}
               />
               <View style={styles.divider} />
               <SListRow
@@ -195,7 +291,7 @@ export default function SettingsScreen() {
                 subtitle={
                   health?.mode === 'mongodb'
                     ? `MongoDB (${health.dbName})`
-                    : 'Local JSON mode · Add MONGODB_URI in .env'
+                    : 'Local JSON mode · Tap for stats & info'
                 }
                 rightSlot={
                   <SStatusBadge
@@ -217,16 +313,7 @@ export default function SettingsScreen() {
                     }
                   />
                 }
-                showChevron={false}
-                onPress={async () => {
-                  await refreshHealth();
-                  showToast(
-                    health?.mode === 'mongodb'
-                      ? `Connected to MongoDB (${health.dbName})`
-                      : 'Running in Local Mode',
-                    'info'
-                  );
-                }}
+                onPress={openDbSheet}
               />
               <View style={styles.divider} />
               <SListRow
@@ -240,7 +327,7 @@ export default function SettingsScreen() {
             </View>
           ) : null}
 
-          {/* Preferences & Staff-safe Courier Tools */}
+          {/* Preferences */}
           <View style={styles.groupCard}>
             <SListRow
               icon="tune"
@@ -248,17 +335,6 @@ export default function SettingsScreen() {
               subtitle={`${modeSummary} · ${prodSummary}`}
               onPress={() => setFormSheetOpen(true)}
             />
-            {!isAdmin ? (
-              <>
-                <View style={styles.divider} />
-                <SListRow
-                  icon="local-shipping"
-                  title="Courier Lookup"
-                  subtitle="Delivery risk check & parcel tracking"
-                  onPress={() => router.push('/courier')}
-                />
-              </>
-            ) : null}
           </View>
 
           {/* Sign Out */}
@@ -361,6 +437,198 @@ export default function SettingsScreen() {
           loading={saving}
           onPress={handleSaveFormPrefs}
           style={{ marginTop: 18 }}
+        />
+      </SModalSheet>
+
+      {/* SteadFast API Configuration Bottom Sheet */}
+      <SModalSheet
+        visible={apiSheetOpen}
+        title="SteadFast API Configuration"
+        subtitle="Connect your SteadFast Courier portal (API v1)"
+        onClose={() => setApiSheetOpen(false)}
+      >
+        <STextField
+          label="Api-Key"
+          placeholder="Paste Api-Key"
+          value={apiKey}
+          onChangeText={setApiKey}
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+        <STextField
+          label="Secret-Key"
+          placeholder="Paste Secret-Key"
+          value={secretKey}
+          onChangeText={setSecretKey}
+          autoCapitalize="none"
+          autoCorrect={false}
+          secureTextEntry={!showSecret}
+          rightSlot={
+            <Pressable onPress={() => setShowSecret((v) => !v)} hitSlop={10}>
+              <MaterialIcons
+                name={showSecret ? 'visibility-off' : 'visibility'}
+                size={20}
+                color={SteadfastTheme.muted}
+              />
+            </Pressable>
+          }
+        />
+        <STextField
+          label="Base URL"
+          value={baseUrl}
+          onChangeText={setBaseUrl}
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+        <View style={styles.twoCol}>
+          <STextField
+            label="Invoice Prefix"
+            value={invoicePrefix}
+            onChangeText={setInvoicePrefix}
+            containerStyle={{ flex: 1 }}
+          />
+          <STextField
+            label="Delivery Charge (৳)"
+            value={deliveryCharge}
+            onChangeText={setDeliveryCharge}
+            keyboardType="numeric"
+            containerStyle={{ flex: 1 }}
+          />
+        </View>
+        <SButton
+          label="Save API Configuration"
+          icon="check-circle"
+          loading={savingApi}
+          onPress={handleSaveApiConfig}
+          style={{ marginTop: 6 }}
+        />
+        <SButton
+          label="Test API Connection"
+          variant="mintOutline"
+          icon="wifi-tethering"
+          compact
+          loading={pingingApi}
+          onPress={handleTestApiPing}
+          style={{ marginTop: 10 }}
+        />
+      </SModalSheet>
+
+      {/* Database Stats & Info Bottom Sheet */}
+      <SModalSheet
+        visible={dbSheetOpen}
+        title="Database Storage"
+        subtitle={
+          health?.mode === 'mongodb'
+            ? 'Connected to MongoDB'
+            : 'Local JSON fallback storage'
+        }
+        onClose={() => setDbSheetOpen(false)}
+      >
+        <View
+          style={[
+            styles.dbBanner,
+            health?.mode === 'mongodb' ? styles.dbBannerCloud : styles.dbBannerLocal,
+          ]}
+        >
+          <View style={styles.dbBannerTop}>
+            <MaterialIcons
+              name={health?.mode === 'mongodb' ? 'cloud-done' : 'dns'}
+              size={20}
+              color={
+                health?.mode === 'mongodb'
+                  ? SteadfastTheme.success
+                  : SteadfastTheme.warning
+              }
+            />
+            <Text style={styles.dbBannerTitle}>
+              {health?.mode === 'mongodb' ? 'MongoDB Connected' : 'Local Mode Active'}
+            </Text>
+            <SStatusBadge
+              label={health?.connected ? 'Online' : 'Offline'}
+              color={health?.connected ? SteadfastTheme.success : SteadfastTheme.error}
+              bg={
+                health?.connected
+                  ? SteadfastTheme.successContainer
+                  : SteadfastTheme.errorContainer
+              }
+              border={
+                health?.connected
+                  ? SteadfastTheme.successBorder
+                  : SteadfastTheme.errorBorder
+              }
+            />
+          </View>
+          {health?.message ? (
+            <Text style={styles.dbBannerMsg}>{health.message}</Text>
+          ) : null}
+        </View>
+
+        <View style={styles.dbStatsGrid}>
+          <View style={styles.dbStatCard}>
+            <Text style={[styles.dbStatVal, SteadfastTheme.tabularNums]}>
+              {health?.counts?.orders ?? orders.length}
+            </Text>
+            <Text style={styles.dbStatLbl}>Orders</Text>
+          </View>
+          <View style={styles.dbStatCard}>
+            <Text style={[styles.dbStatVal, SteadfastTheme.tabularNums]}>
+              {health?.counts?.products ?? products.length}
+            </Text>
+            <Text style={styles.dbStatLbl}>Products</Text>
+          </View>
+          <View style={styles.dbStatCard}>
+            <Text style={[styles.dbStatVal, SteadfastTheme.tabularNums]}>
+              {health?.counts?.users ?? 0}
+            </Text>
+            <Text style={styles.dbStatLbl}>Users</Text>
+          </View>
+        </View>
+
+        <View style={styles.dbInfoCard}>
+          <View style={styles.dbInfoRow}>
+            <Text style={styles.dbInfoKey}>Database Name</Text>
+            <Text style={styles.dbInfoVal} selectable>
+              {health?.dbName || 'Unknown'}
+            </Text>
+          </View>
+          <View style={styles.dbInfoDivider} />
+          <View style={styles.dbInfoRow}>
+            <Text style={styles.dbInfoKey}>Storage Engine</Text>
+            <Text style={styles.dbInfoVal}>
+              {health?.mode === 'mongodb' ? 'MongoDB' : 'Local JSON File'}
+            </Text>
+          </View>
+          <View style={styles.dbInfoDivider} />
+          <View style={styles.dbInfoRow}>
+            <Text style={styles.dbInfoKey}>Order Queue</Text>
+            <Text style={[styles.dbInfoVal, SteadfastTheme.tabularNums]}>
+              {orderStats.pending} pending · {orderStats.placed} placed
+            </Text>
+          </View>
+          <View style={styles.dbInfoDivider} />
+          <View style={styles.dbInfoRow}>
+            <Text style={styles.dbInfoKey}>Total Order COD</Text>
+            <Text style={[styles.dbInfoVal, SteadfastTheme.tabularNums]}>
+              {formatBDT(orderStats.totalCod)}
+            </Text>
+          </View>
+          <View style={styles.dbInfoDivider} />
+          <View style={styles.dbInfoRow}>
+            <Text style={styles.dbInfoKey}>API Endpoint</Text>
+            <Text style={styles.dbInfoVal} numberOfLines={1} selectable>
+              {apiBaseUrl || 'Same Origin'}
+            </Text>
+          </View>
+        </View>
+
+        <SButton
+          label="Refresh Stats"
+          icon="refresh"
+          variant="mint"
+          compact
+          loading={refreshingDb}
+          onPress={handleRefreshDb}
+          style={{ marginTop: 14 }}
         />
       </SModalSheet>
     </View>
@@ -499,5 +767,100 @@ const styles = StyleSheet.create({
     borderColor: SteadfastTheme.outlineVariant,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  twoCol: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  dbBanner: {
+    borderRadius: SteadfastTheme.radius.md,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    padding: 13,
+    marginBottom: 14,
+  },
+  dbBannerCloud: {
+    backgroundColor: SteadfastTheme.successContainer,
+    borderColor: SteadfastTheme.successBorder,
+  },
+  dbBannerLocal: {
+    backgroundColor: SteadfastTheme.warningContainer,
+    borderColor: SteadfastTheme.warningBorder,
+  },
+  dbBannerTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  dbBannerTitle: {
+    flex: 1,
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: SteadfastTheme.onSurface,
+  },
+  dbBannerMsg: {
+    fontSize: 12.5,
+    color: SteadfastTheme.onSurfaceVariant,
+    marginTop: 6,
+    lineHeight: 17,
+  },
+  dbStatsGrid: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 14,
+  },
+  dbStatCard: {
+    flex: 1,
+    backgroundColor: SteadfastTheme.surfaceSubtle,
+    borderRadius: SteadfastTheme.radius.md,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outlineVariant,
+    paddingVertical: 14,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+  },
+  dbStatVal: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: SteadfastTheme.onSurface,
+  },
+  dbStatLbl: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: SteadfastTheme.onSurfaceVariant,
+    marginTop: 2,
+  },
+  dbInfoCard: {
+    backgroundColor: SteadfastTheme.surfaceSubtle,
+    borderRadius: SteadfastTheme.radius.md,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outlineVariant,
+    paddingHorizontal: 13,
+    paddingVertical: 4,
+  },
+  dbInfoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingVertical: 10,
+  },
+  dbInfoKey: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: SteadfastTheme.onSurfaceVariant,
+  },
+  dbInfoVal: {
+    flexShrink: 1,
+    fontSize: 13,
+    fontWeight: '700',
+    color: SteadfastTheme.onSurface,
+    textAlign: 'right',
+  },
+  dbInfoDivider: {
+    height: 1,
+    backgroundColor: SteadfastTheme.divider,
   },
 });

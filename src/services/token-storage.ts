@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 
 const TOKEN_KEY = 'orderflow_auth_token_v1';
+const API_URL_KEY = 'orderflow_api_url_v1';
 
 /**
  * Per `expo-data-fetching`: Store sensitive auth tokens in `expo-secure-store`
@@ -29,5 +30,17 @@ export const tokenStorage = {
       return;
     }
     await SecureStore.deleteItemAsync(TOKEN_KEY);
+  },
+
+  async getApiUrl(): Promise<string | null> {
+    return AsyncStorage.getItem(API_URL_KEY);
+  },
+
+  async setApiUrl(url: string): Promise<void> {
+    await AsyncStorage.setItem(API_URL_KEY, url.trim().replace(/\/+$/, ''));
+  },
+
+  async removeApiUrl(): Promise<void> {
+    await AsyncStorage.removeItem(API_URL_KEY);
   },
 };
