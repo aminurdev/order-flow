@@ -1,56 +1,53 @@
-# Welcome to your Expo app 👋
+# OrderFlow — Expo Mobile App + Direct MongoDB + SteadFast Courier V1
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+A fast, Google Material Design 3 mobile app built with the latest **Expo (SDK 58 + Expo Router)** for call-center and message-center teams to capture orders, manage products & users, and dispatch shipments directly through **SteadFast Courier Limited API V1** — with **MongoDB** connected directly inside Expo Router API routes (no separate backend server required).
 
-## Get started
+## Key Features
 
-1. Install dependencies
+- **Admin & Staff Roles (No Self-Signup)**
+  - Only **Admin** can create, edit, disable, or delete user accounts (`Settings → Team & Users`).
+  - Staff agents sign in using credentials created by Admin.
+  - Default seeded accounts on first boot:
+    - **Admin:** `admin@orderflow.app` / `admin123`
+    - **Staff Agent:** `agent@orderflow.app` / `agent123`
+- **Fast Multi-Mode Order Entry (Customizable in Settings)**
+  - **Quick Paste Textarea (Default):** Paste call/chat order details line by line (supports English/Bengali labels, unlabeled line order, Bengali digits `০-৯`, `+880` phones, and multi-order batches separated by blank lines) with a live parsed preview and 1-tap **Accept & Save**.
+  - **General Input Form:** Structured Material 3 fields with inline 11-digit phone validation and live fraud check.
+  - **Flexible Product Attachment:** Multi-select catalog products with quantities + optional manual text — switchable in Settings (`Multi-Select + Text`, `Multi-Select Only`, or `Manual Text Only`).
+- **Role-Based Order Locking**
+  - Any user can create, edit, and delete **pending** orders.
+  - Once **Admin** places an order to SteadFast Courier, it locks automatically — staff can view & track it, while **only Admin** can edit or delete it.
+- **Full SteadFast Courier Limited API V1 Integration**
+  - Single Order Placement (`POST /create_order`) — Admin only
+  - Bulk Order Placement up to 500 orders (`POST /create_order/bulk-order`) — Admin only
+  - Live Delivery Status Check by Consignment ID, Invoice ID, or Tracking Code (`GET /status_by_cid`, `/status_by_invoice`, `/status_by_trackingcode`) + bulk sync for active shipments
+  - Live Account Balance (`GET /get_balance`) — Admin only
+  - Customer Fraud Check (`GET /fraud_check/{phone}`) with risk meter & delivery success rate
+- **Direct MongoDB Integration (Zero Separate Backend Server)**
+  - Uses Expo Router built-in API routes (`src/app/api/*+api.ts`) with the official `mongodb` Node.js driver.
+  - Works out of the box immediately with local JSON storage fallback until `MONGODB_URI` is configured in `.env`.
 
-   ```bash
-   npm install
-   ```
+## Quick Start
 
-2. Start the app
+### 1. Connect MongoDB (Optional for first test, recommended for production)
+Copy `.env.example` to `.env` and set your MongoDB Atlas or local MongoDB URI:
 
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
+```env
+MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>.mongodb.net/?retryWrites=true&w=majority
+MONGODB_DB_NAME=order_automation
+AUTH_SECRET=your-long-random-secret
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+> If `MONGODB_URI` is left unset, the app runs automatically in Local Mode (`.order-automation-data.json`) so you can test every feature immediately.
 
-### Other setup steps
+### 2. Run the Expo App
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+```bash
+npm start          # Launch Expo Dev Server (Android, iOS, Web + built-in MongoDB API routes)
+npm run android    # Open on Android emulator / device
+npm run ios        # Open on iOS simulator (macOS)
+npm run web        # Open in browser
+```
 
-## Learn more
-
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+### 3. Configure SteadFast API Keys
+Sign in as **Admin**, open the **Settings** tab, and paste your SteadFast `Api-Key` and `Secret-Key` under **SteadFast Courier API V1** (or set `STEADFAST_API_KEY` / `STEADFAST_SECRET_KEY` in `.env`).
