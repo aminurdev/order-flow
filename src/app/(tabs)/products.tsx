@@ -6,22 +6,25 @@ import {
   FlatList,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Switch,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import {
-  GButton,
-  GEmptyState,
-  GInlineError,
-  GModalSheet,
-  GTextField,
+  SButton,
+  SEmptyState,
+  SFilterPill,
+  SHeader,
+  SInlineError,
+  SModalSheet,
+  SStatusBadge,
+  STextField,
   triggerHaptic,
-} from '@/components/google-ui';
-import { formatBDT, GoogleTheme } from '@/constants/google-theme';
+} from '@/components/steadfast-ui';
+import { formatBDT, SteadfastTheme } from '@/constants/steadfast-theme';
 import { useApp } from '@/context/AppContext';
 import { api } from '@/services/api';
 import { Product } from '@/types/models';
@@ -36,7 +39,9 @@ export default function ProductsScreen() {
     refreshProducts,
     showToast,
   } = useApp();
+
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Product | null>(null);
 
@@ -48,18 +53,41 @@ export default function ProductsScreen() {
   const [active, setActive] = useState(true);
   const [saving, setSaving] = useState(false);
 
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of products) {
+      if (p.category?.trim()) set.add(p.category.trim());
+    }
+    return Array.from(set).sort();
+  }, [products]);
+
+  const activeCount = useMemo(
+    () => products.filter((p) => p.active).length,
+    [products]
+  );
+
   const filtered = useMemo(() => {
-    if (!search.trim()) return products;
     const q = search.trim().toLowerCase();
-    return products.filter(
-      (p) =>
+    return products.filter((p) => {
+      if (categoryFilter === 'low_stock' && !(p.active && p.stock <= 5)) return false;
+      if (
+        categoryFilter !== 'all' &&
+        categoryFilter !== 'low_stock' &&
+        p.category.trim() !== categoryFilter
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         p.name.toLowerCase().includes(q) ||
         p.sku.toLowerCase().includes(q) ||
         p.category.toLowerCase().includes(q)
-    );
-  }, [products, search]);
+      );
+    });
+  }, [products, search, categoryFilter]);
 
   const openCreate = () => {
+    triggerHaptic('light');
     setEditing(null);
     setName('');
     setSku('');
@@ -72,6 +100,7 @@ export default function ProductsScreen() {
 
   const openEdit = (prod: Product) => {
     if (!isAdmin) return;
+    triggerHaptic('light');
     setEditing(prod);
     setName(prod.name);
     setSku(prod.sku);
@@ -155,132 +184,230 @@ export default function ProductsScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
-      <View style={styles.header}>
-        <Text style={styles.title}>Products</Text>
-        {isAdmin ? (
-          <Pressable onPress={openCreate} style={styles.addBtn}>
-            <MaterialIcons name="add" size={18} color={GoogleTheme.primary} />
-            <Text style={styles.addBtnText}>Add</Text>
-          </Pressable>
-        ) : null}
-      </View>
-
-      <View style={styles.searchWrap}>
-        <View style={styles.searchBar}>
-          <MaterialIcons name="search" size={20} color={GoogleTheme.muted} />
-          <TextInput
-            value={search}
-            onChangeText={setSearch}
-            placeholder="Search products…"
-            placeholderTextColor={GoogleTheme.muted}
-            style={styles.searchInput}
-          />
-          {search ? (
-            <Pressable onPress={() => setSearch('')} hitSlop={8}>
-              <MaterialIcons name="close" size={18} color={GoogleTheme.muted} />
-            </Pressable>
-          ) : null}
-        </View>
-      </View>
-
-      {productsError ? (
-        <GInlineError message={productsError} onRetry={refreshProducts} />
-      ) : null}
-
-      {!hasLoadedProducts && loadingProducts ? (
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-          <ActivityIndicator size="large" color={GoogleTheme.primary} />
-        </View>
-      ) : (
-        <FlatList
-          data={filtered}
-          keyExtractor={(item) => item._id}
-          contentInsetAdjustmentBehavior="automatic"
-          ItemSeparatorComponent={() => <View style={styles.separator} />}
-          contentContainerStyle={{ paddingBottom: 24 }}
-          refreshControl={
-            <RefreshControl
-              refreshing={loadingProducts}
-              onRefresh={refreshProducts}
-              colors={[GoogleTheme.primary]}
-            />
-          }
-          ListEmptyComponent={
-            <GEmptyState
-              icon={search ? 'search-off' : 'inventory-2'}
-              title={search ? 'No matching products' : 'No products yet'}
-              subtitle={
-                search
-                  ? 'Try a different product name or SKU.'
-                  : isAdmin
-                  ? 'Add products so staff can select them when creating orders.'
-                  : 'Your Admin has not added products yet.'
-              }
-              action={
-                search ? (
-                  <GButton
-                    label="Clear Search"
-                    variant="tonal"
-                    compact
-                    onPress={() => setSearch('')}
-                  />
-                ) : isAdmin ? (
-                  <GButton label="Add Product" icon="add" onPress={openCreate} />
-                ) : undefined
-              }
-            />
-          }
-          renderItem={({ item }) => (
+    <View style={styles.root}>
+      <SHeader
+        title="Products"
+        subtitle={`${activeCount} active · ${products.length} total items`}
+        rightSlot={
+          isAdmin ? (
             <Pressable
-              disabled={!isAdmin}
-              onPress={() => openEdit(item)}
+              onPress={openCreate}
               style={({ pressed }) => [
-                styles.row,
-                pressed && isAdmin && { backgroundColor: GoogleTheme.canvas },
+                styles.headerAddBtn,
+                pressed && { opacity: 0.8 },
               ]}
             >
-              <View style={{ flex: 1 }}>
-                <Text
-                  style={[styles.name, !item.active && { color: GoogleTheme.muted }]}
-                  numberOfLines={1}
-                >
-                  {item.name}
-                </Text>
-                <Text style={styles.sub} numberOfLines={1}>
-                  {item.sku} · {item.category} ·{' '}
-                  {item.active ? `${item.stock} in stock` : 'Inactive'}
-                </Text>
-              </View>
-              <Text style={[styles.price, GoogleTheme.tabularNums]}>
-                {formatBDT(item.price)}
-              </Text>
-              {isAdmin ? (
-                <MaterialIcons
-                  name="chevron-right"
-                  size={20}
-                  color={GoogleTheme.outline}
-                  style={{ marginLeft: 4 }}
-                />
-              ) : null}
+              <MaterialIcons name="add" size={17} color={SteadfastTheme.primaryDark} />
+              <Text style={styles.headerAddText}>Add</Text>
             </Pressable>
-          )}
-        />
-      )}
+          ) : null
+        }
+      />
 
-      <GModalSheet
+      <View style={styles.curvedSheet}>
+        <View style={styles.topControls}>
+          <View style={styles.searchBar}>
+            <TextInput
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Search name, SKU or category…"
+              placeholderTextColor={SteadfastTheme.muted}
+              style={styles.searchInput}
+            />
+            {search ? (
+              <Pressable onPress={() => setSearch('')} style={{ padding: 4 }} hitSlop={8}>
+                <MaterialIcons name="close" size={18} color={SteadfastTheme.onSurfaceVariant} />
+              </Pressable>
+            ) : null}
+            <View style={styles.searchAccentBtn}>
+              <MaterialIcons name="search" size={19} color="#FFFFFF" />
+            </View>
+          </View>
+
+          {products.length > 0 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.filterRow}
+            >
+              <SFilterPill
+                label="All"
+                count={products.length}
+                selected={categoryFilter === 'all'}
+                onPress={() => setCategoryFilter('all')}
+              />
+              <SFilterPill
+                label="Low Stock"
+                selected={categoryFilter === 'low_stock'}
+                onPress={() => setCategoryFilter('low_stock')}
+              />
+              {categories.map((cat) => (
+                <SFilterPill
+                  key={cat}
+                  label={cat}
+                  selected={categoryFilter === cat}
+                  onPress={() => setCategoryFilter(cat)}
+                />
+              ))}
+            </ScrollView>
+          ) : null}
+        </View>
+
+        {productsError ? (
+          <SInlineError message={productsError} onRetry={refreshProducts} />
+        ) : null}
+
+        {!hasLoadedProducts && loadingProducts ? (
+          <View style={styles.centerLoader}>
+            <ActivityIndicator size="large" color={SteadfastTheme.primary} />
+          </View>
+        ) : (
+          <FlatList
+            data={filtered}
+            keyExtractor={(item) => item._id}
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerStyle={styles.listContent}
+            refreshControl={
+              <RefreshControl
+                refreshing={loadingProducts}
+                onRefresh={refreshProducts}
+                tintColor={SteadfastTheme.primary}
+                colors={[SteadfastTheme.primary]}
+              />
+            }
+            ListEmptyComponent={
+              <SEmptyState
+                icon={search ? 'search-off' : 'inventory-2'}
+                title={search ? 'No matching products' : 'No products found'}
+                subtitle={
+                  search
+                    ? 'Try a different product name or SKU.'
+                    : categoryFilter !== 'all'
+                    ? 'No products in this filter.'
+                    : isAdmin
+                    ? 'Add catalog items so staff can attach them quickly to orders.'
+                    : 'Your Admin has not added products yet.'
+                }
+                action={
+                  search ? (
+                    <SButton
+                      label="Clear Search"
+                      variant="mint"
+                      compact
+                      onPress={() => setSearch('')}
+                    />
+                  ) : categoryFilter !== 'all' ? (
+                    <SButton
+                      label="Show All"
+                      variant="mint"
+                      compact
+                      onPress={() => setCategoryFilter('all')}
+                    />
+                  ) : isAdmin ? (
+                    <SButton label="Add Product" icon="add" onPress={openCreate} />
+                  ) : undefined
+                }
+              />
+            }
+            renderItem={({ item }) => {
+              const isLow = item.active && item.stock <= 5;
+              const stockBadge = !item.active
+                ? {
+                    label: 'Inactive',
+                    color: SteadfastTheme.muted,
+                    bg: SteadfastTheme.surfaceVariant,
+                    border: SteadfastTheme.outline,
+                  }
+                : isLow
+                ? {
+                    label: `${item.stock} left`,
+                    color: SteadfastTheme.warning,
+                    bg: SteadfastTheme.warningContainer,
+                    border: SteadfastTheme.warningBorder,
+                  }
+                : {
+                    label: `${item.stock} in stock`,
+                    color: SteadfastTheme.success,
+                    bg: SteadfastTheme.successContainer,
+                    border: SteadfastTheme.successBorder,
+                  };
+
+              return (
+                <Pressable
+                  disabled={!isAdmin}
+                  onPress={() => openEdit(item)}
+                  style={({ pressed }) => [
+                    styles.prodCard,
+                    pressed && isAdmin && { backgroundColor: SteadfastTheme.surfaceSubtle },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.prodIconBox,
+                      !item.active && { backgroundColor: SteadfastTheme.surfaceVariant },
+                    ]}
+                  >
+                    <MaterialIcons
+                      name="inventory-2"
+                      size={20}
+                      color={item.active ? SteadfastTheme.primaryDark : SteadfastTheme.muted}
+                    />
+                  </View>
+
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={[styles.name, !item.active && { color: SteadfastTheme.muted }]}
+                      numberOfLines={1}
+                    >
+                      {item.name}
+                    </Text>
+                    <Text style={styles.sub} numberOfLines={1}>
+                      {item.sku ? `${item.sku} · ` : ''}
+                      {item.category || 'General'}
+                    </Text>
+                    <View style={{ marginTop: 6, flexDirection: 'row' }}>
+                      <SStatusBadge
+                        label={stockBadge.label}
+                        color={stockBadge.color}
+                        bg={stockBadge.bg}
+                        border={stockBadge.border}
+                      />
+                    </View>
+                  </View>
+
+                  <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                    <Text style={[styles.price, SteadfastTheme.tabularNums]}>
+                      {formatBDT(item.price)}
+                    </Text>
+                    {isAdmin ? (
+                      <MaterialIcons
+                        name="chevron-right"
+                        size={19}
+                        color={SteadfastTheme.muted}
+                      />
+                    ) : null}
+                  </View>
+                </Pressable>
+              );
+            }}
+          />
+        )}
+      </View>
+
+      <SModalSheet
         visible={modalOpen}
         title={editing ? 'Edit Product' : 'New Product'}
+        subtitle="Products appear in New Order for fast selection"
         onClose={() => setModalOpen(false)}
       >
-        <GTextField
+        <STextField
           label="Product Name"
           placeholder="e.g., Premium Cotton Panjabi"
           value={name}
           onChangeText={setName}
         />
         <View style={styles.twoCol}>
-          <GTextField
+          <STextField
             label="Price (৳)"
             placeholder="1450"
             value={price}
@@ -288,7 +415,7 @@ export default function ProductsScreen() {
             keyboardType="numeric"
             containerStyle={{ flex: 1 }}
           />
-          <GTextField
+          <STextField
             label="Stock"
             placeholder="50"
             value={stock}
@@ -298,14 +425,14 @@ export default function ProductsScreen() {
           />
         </View>
         <View style={styles.twoCol}>
-          <GTextField
+          <STextField
             label="SKU (optional)"
             placeholder="PNJ-001"
             value={sku}
             onChangeText={setSku}
             containerStyle={{ flex: 1 }}
           />
-          <GTextField
+          <STextField
             label="Category"
             placeholder="Apparel"
             value={category}
@@ -320,110 +447,147 @@ export default function ProductsScreen() {
             value={active}
             onValueChange={setActive}
             trackColor={{
-              false: GoogleTheme.outline,
-              true: GoogleTheme.primaryContainer,
+              false: SteadfastTheme.outline,
+              true: SteadfastTheme.primaryBorder,
             }}
-            thumbColor={active ? GoogleTheme.primary : '#f4f3f4'}
+            thumbColor={active ? SteadfastTheme.primary : '#f4f3f4'}
           />
         </View>
 
-        <GButton
+        <SButton
           label={editing ? 'Save Changes' : 'Add Product'}
+          icon="check-circle"
           loading={saving}
           onPress={handleSave}
           style={{ marginTop: 8 }}
         />
 
         {editing ? (
-          <GButton
+          <SButton
             label="Delete Product"
-            variant="text"
+            variant="dangerSoft"
+            icon="delete-outline"
+            compact
             onPress={handleDelete}
-            style={{ marginTop: 6 }}
+            style={{ marginTop: 10 }}
           />
         ) : null}
-      </GModalSheet>
-    </SafeAreaView>
+      </SModalSheet>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: {
+  root: {
     flex: 1,
-    backgroundColor: GoogleTheme.background,
+    backgroundColor: SteadfastTheme.primary,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 10,
-  },
-  title: {
-    fontSize: 26,
-    fontWeight: '700',
-    color: GoogleTheme.onSurface,
-    letterSpacing: -0.5,
-  },
-  addBtn: {
+  headerAddBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: GoogleTheme.primaryContainer,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: SteadfastTheme.radius.pill,
   },
-  addBtnText: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: GoogleTheme.primary,
+  headerAddText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: SteadfastTheme.primaryDark,
   },
-  searchWrap: {
-    paddingHorizontal: 16,
-    paddingBottom: 10,
+  curvedSheet: {
+    flex: 1,
+    backgroundColor: SteadfastTheme.canvas,
+    borderTopLeftRadius: SteadfastTheme.radius.xl,
+    borderTopRightRadius: SteadfastTheme.radius.xl,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+  },
+  topControls: {
+    paddingTop: SteadfastTheme.space.lg,
+    paddingBottom: 6,
   },
   searchBar: {
+    marginHorizontal: SteadfastTheme.space.lg,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: GoogleTheme.surfaceVariant,
-    borderRadius: 999,
-    paddingHorizontal: 16,
-    height: 44,
-    gap: 10,
+    backgroundColor: SteadfastTheme.surface,
+    borderRadius: SteadfastTheme.radius.md,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outline,
+    paddingLeft: 14,
+    paddingRight: 5,
+    height: 46,
+    gap: 6,
+    marginBottom: 10,
   },
   searchInput: {
     flex: 1,
-    fontSize: 15,
-    color: GoogleTheme.onSurface,
+    fontSize: 14.5,
+    color: SteadfastTheme.onSurface,
   },
-  row: {
+  searchAccentBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    borderCurve: 'continuous',
+    backgroundColor: SteadfastTheme.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterRow: {
+    paddingHorizontal: SteadfastTheme.space.lg,
+    gap: 8,
+    paddingBottom: 6,
+  },
+  centerLoader: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  listContent: {
+    paddingTop: 4,
+    paddingBottom: 32,
+  },
+  prodCard: {
+    marginHorizontal: SteadfastTheme.space.lg,
+    marginBottom: 10,
+    backgroundColor: SteadfastTheme.surface,
+    borderRadius: SteadfastTheme.radius.lg,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outlineVariant,
+    padding: 14,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 15,
-    gap: 10,
+    gap: 12,
+    boxShadow: SteadfastTheme.shadows.subtle,
   },
-  separator: {
-    height: 1,
-    backgroundColor: GoogleTheme.divider,
-    marginLeft: 20,
+  prodIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    backgroundColor: SteadfastTheme.primaryContainer,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   name: {
-    fontSize: 15.5,
-    fontWeight: '600',
-    color: GoogleTheme.onSurface,
+    fontSize: 15,
+    fontWeight: '700',
+    color: SteadfastTheme.onSurface,
   },
   sub: {
-    fontSize: 13,
-    color: GoogleTheme.onSurfaceVariant,
+    fontSize: 12.5,
+    color: SteadfastTheme.onSurfaceVariant,
     marginTop: 2,
   },
   price: {
-    fontSize: 15.5,
-    fontWeight: '700',
-    color: GoogleTheme.onSurface,
+    fontSize: 16,
+    fontWeight: '800',
+    color: SteadfastTheme.onSurface,
   },
   twoCol: {
     flexDirection: 'row',
@@ -434,11 +598,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingVertical: 10,
-    marginBottom: 8,
+    marginBottom: 6,
   },
   switchLabel: {
-    fontSize: 15,
-    fontWeight: '500',
-    color: GoogleTheme.onSurface,
+    fontSize: 14.5,
+    fontWeight: '600',
+    color: SteadfastTheme.onSurface,
   },
 });

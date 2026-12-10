@@ -1,9 +1,9 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { formatBDT, GoogleTheme } from '@/constants/google-theme';
+import { formatBDT, SteadfastTheme } from '@/constants/steadfast-theme';
 import { OrderProductItem, Product, ProductInputMode } from '@/types/models';
-import { GTextField, triggerHaptic } from './google-ui';
+import { STextField, triggerHaptic } from './steadfast-ui';
 
 interface ProductPickerProps {
   catalog: Product[];
@@ -39,7 +39,7 @@ export function ProductPicker({
 
   const toggleProduct = (product: Product) => {
     if (disabled) return;
-    triggerHaptic('light');
+    triggerHaptic('selection');
     const existing = selectedProducts.find((p) => p.productId === product._id);
     if (existing) {
       onChangeProducts(selectedProducts.filter((p) => p.productId !== product._id));
@@ -58,7 +58,7 @@ export function ProductPicker({
 
   const adjustQty = (productId: string, delta: number) => {
     if (disabled) return;
-    triggerHaptic('light');
+    triggerHaptic('selection');
     onChangeProducts(
       selectedProducts
         .map((item) =>
@@ -77,24 +77,29 @@ export function ProductPicker({
     <View style={styles.wrap}>
       {showSelect ? (
         <View style={styles.section}>
-          <Text style={styles.label}>Products</Text>
+          <Text style={styles.label}>Select Products</Text>
 
           {catalog.length > 5 ? (
             <View style={styles.searchRow}>
-              <MaterialIcons name="search" size={16} color={GoogleTheme.muted} />
+              <MaterialIcons name="search" size={17} color={SteadfastTheme.muted} />
               <TextInput
                 value={query}
                 onChangeText={setQuery}
-                placeholder="Filter products…"
-                placeholderTextColor={GoogleTheme.muted}
+                placeholder="Filter catalog…"
+                placeholderTextColor={SteadfastTheme.muted}
                 style={styles.searchInput}
                 editable={!disabled}
               />
+              {query ? (
+                <Pressable onPress={() => setQuery('')} hitSlop={8}>
+                  <MaterialIcons name="close" size={16} color={SteadfastTheme.muted} />
+                </Pressable>
+              ) : null}
             </View>
           ) : null}
 
           {activeCatalog.length === 0 ? (
-            <Text style={styles.empty}>No products in catalog yet.</Text>
+            <Text style={styles.empty}>No active products in catalog yet.</Text>
           ) : (
             <View style={styles.chipWrap}>
               {activeCatalog.map((prod) => {
@@ -104,11 +109,15 @@ export function ProductPicker({
                     key={prod._id}
                     disabled={disabled}
                     onPress={() => toggleProduct(prod)}
-                    style={[
+                    style={({ pressed }) => [
                       styles.chip,
                       Boolean(picked) && styles.chipSelected,
+                      pressed && !disabled && { opacity: 0.85 },
                     ]}
                   >
+                    {picked ? (
+                      <MaterialIcons name="check-circle" size={15} color={SteadfastTheme.primary} />
+                    ) : null}
                     <Text
                       style={[
                         styles.chipName,
@@ -121,7 +130,8 @@ export function ProductPicker({
                     <Text
                       style={[
                         styles.chipPrice,
-                        Boolean(picked) && { color: GoogleTheme.primary },
+                        SteadfastTheme.tabularNums,
+                        Boolean(picked) && { color: SteadfastTheme.primaryDark },
                       ]}
                     >
                       {formatBDT(prod.price)}
@@ -136,24 +146,33 @@ export function ProductPicker({
             <View style={styles.selectedWrap}>
               {selectedProducts.map((item) => (
                 <View key={item.productId || item.name} style={styles.selectedRow}>
-                  <Text style={styles.selectedName} numberOfLines={1}>
-                    {item.name}
-                  </Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.selectedName} numberOfLines={1}>
+                      {item.name}
+                    </Text>
+                    <Text style={[styles.selectedSub, SteadfastTheme.tabularNums]}>
+                      {formatBDT(item.price * item.quantity)}
+                    </Text>
+                  </View>
                   <View style={styles.stepper}>
                     <Pressable
                       disabled={disabled}
                       onPress={() => adjustQty(item.productId, -1)}
                       style={styles.stepBtn}
+                      hitSlop={6}
                     >
-                      <MaterialIcons name="remove" size={15} color={GoogleTheme.onSurface} />
+                      <MaterialIcons name="remove" size={16} color={SteadfastTheme.primaryDark} />
                     </Pressable>
-                    <Text style={styles.stepQty}>{item.quantity}</Text>
+                    <Text style={[styles.stepQty, SteadfastTheme.tabularNums]}>
+                      {item.quantity}
+                    </Text>
                     <Pressable
                       disabled={disabled}
                       onPress={() => adjustQty(item.productId, 1)}
-                      style={styles.stepBtn}
+                      style={[styles.stepBtn, styles.stepBtnAdd]}
+                      hitSlop={6}
                     >
-                      <MaterialIcons name="add" size={15} color={GoogleTheme.onSurface} />
+                      <MaterialIcons name="add" size={16} color="#FFFFFF" />
                     </Pressable>
                   </View>
                 </View>
@@ -164,8 +183,8 @@ export function ProductPicker({
       ) : null}
 
       {showText ? (
-        <GTextField
-          label={showSelect ? 'Extra product text (optional)' : 'Product details'}
+        <STextField
+          label={showSelect ? 'Extra product note (optional)' : 'Product details'}
           placeholder="e.g., 2x Black Panjabi Size L"
           value={manualText}
           onChangeText={onChangeManualText}
@@ -187,26 +206,29 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 12.5,
     fontWeight: '600',
-    color: GoogleTheme.onSurfaceVariant,
+    color: SteadfastTheme.onSurfaceVariant,
     marginLeft: 2,
   },
   searchRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: GoogleTheme.surfaceVariant,
-    borderRadius: 999,
+    backgroundColor: SteadfastTheme.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outline,
+    borderRadius: SteadfastTheme.radius.sm,
+    borderCurve: 'continuous',
     paddingHorizontal: 12,
-    height: 36,
-    gap: 6,
+    height: 40,
+    gap: 8,
   },
   searchInput: {
     flex: 1,
     fontSize: 13.5,
-    color: GoogleTheme.onSurface,
+    color: SteadfastTheme.onSurface,
   },
   empty: {
     fontSize: 13,
-    color: GoogleTheme.muted,
+    color: SteadfastTheme.muted,
   },
   chipWrap: {
     flexDirection: 'row',
@@ -217,28 +239,31 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: GoogleTheme.surfaceVariant,
+    backgroundColor: SteadfastTheme.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outlineVariant,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    borderRadius: 999,
+    borderRadius: SteadfastTheme.radius.pill,
   },
   chipSelected: {
-    backgroundColor: GoogleTheme.primaryContainer,
+    backgroundColor: SteadfastTheme.primaryContainer,
+    borderColor: SteadfastTheme.primaryBorder,
   },
   chipName: {
     fontSize: 13,
     fontWeight: '500',
-    color: GoogleTheme.onSurface,
+    color: SteadfastTheme.onSurface,
     maxWidth: 170,
   },
   chipNameSelected: {
-    color: GoogleTheme.onPrimaryContainer,
-    fontWeight: '600',
+    color: SteadfastTheme.onPrimaryContainer,
+    fontWeight: '700',
   },
   chipPrice: {
     fontSize: 12,
     fontWeight: '600',
-    color: GoogleTheme.muted,
+    color: SteadfastTheme.muted,
   },
   selectedWrap: {
     marginTop: 4,
@@ -248,38 +273,51 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: GoogleTheme.canvas,
-    borderRadius: 12,
+    backgroundColor: SteadfastTheme.primaryContainerSoft,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.primaryBorder,
+    borderRadius: SteadfastTheme.radius.sm,
+    borderCurve: 'continuous',
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 9,
     gap: 10,
   },
   selectedName: {
-    flex: 1,
     fontSize: 13.5,
-    fontWeight: '500',
-    color: GoogleTheme.onSurface,
+    fontWeight: '600',
+    color: SteadfastTheme.onSurface,
+  },
+  selectedSub: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: SteadfastTheme.primaryDark,
+    marginTop: 1,
   },
   stepper: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
   stepBtn: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: GoogleTheme.surface,
+    width: 28,
+    height: 28,
+    borderRadius: 9,
+    borderCurve: 'continuous',
+    backgroundColor: SteadfastTheme.surface,
     borderWidth: 1,
-    borderColor: GoogleTheme.outlineVariant,
+    borderColor: SteadfastTheme.primaryBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  stepBtnAdd: {
+    backgroundColor: SteadfastTheme.primary,
+    borderColor: SteadfastTheme.primary,
+  },
   stepQty: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: '700',
-    color: GoogleTheme.onSurface,
-    minWidth: 16,
+    color: SteadfastTheme.onSurface,
+    minWidth: 18,
     textAlign: 'center',
   },
 });

@@ -11,15 +11,19 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
+import { ProductPicker } from '@/components/product-picker';
 import {
   FraudBadgeCard,
-  GButton,
-  GTextField,
+  SButton,
+  SCard,
+  SHeader,
+  SSegmentedControl,
+  SStatusBadge,
+  STextField,
   triggerHaptic,
-} from '@/components/google-ui';
-import { ProductPicker } from '@/components/product-picker';
-import { formatBDT, GoogleTheme } from '@/constants/google-theme';
+} from '@/components/steadfast-ui';
+import { formatBDT, SteadfastTheme } from '@/constants/steadfast-theme';
 import { useApp } from '@/context/AppContext';
 import { api } from '@/services/api';
 import {
@@ -113,7 +117,7 @@ export default function CreateOrderScreen() {
     try {
       const data = await api.steadfastFraudCheck(normalized);
       setFraudResult({ phone: normalized, data });
-      triggerHaptic('light');
+      triggerHaptic('success');
     } catch (err: any) {
       showToast(err?.message || 'Fraud check failed', 'error');
     } finally {
@@ -248,6 +252,7 @@ export default function CreateOrderScreen() {
   const openDraftInForm = () => {
     const first = parsedDrafts[0];
     if (!first) return;
+    triggerHaptic('selection');
     setRecipientName(first.recipient_name);
     setRecipientPhone(first.recipient_phone);
     setRecipientAddress(first.recipient_address);
@@ -264,386 +269,527 @@ export default function CreateOrderScreen() {
   const attachedCount = pasteProducts.reduce((s, p) => s + p.quantity, 0);
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
-      {/* Clean Header + Compact Mode Toggle */}
-      <View style={styles.header}>
-        <Text style={styles.title}>New Order</Text>
-        <View style={styles.toggle}>
-          <Pressable
-            onPress={() => {
-              triggerHaptic('light');
-              setMode('textarea');
-            }}
-            style={[styles.toggleBtn, mode === 'textarea' && styles.toggleBtnActive]}
-          >
-            <Text
-              style={[
-                styles.toggleText,
-                mode === 'textarea' && styles.toggleTextActive,
+    <View style={styles.root}>
+      <SHeader
+        title="New Order"
+        subtitle={
+          mode === 'textarea'
+            ? 'Paste one or multiple orders line-by-line'
+            : 'Fill customer & parcel details'
+        }
+        rightSlot={
+          mode === 'textarea' ? (
+            <Pressable
+              onPress={handlePasteClipboard}
+              style={({ pressed }) => [
+                styles.headerActionPill,
+                pressed && { opacity: 0.8 },
               ]}
             >
-              Paste
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={() => {
-              triggerHaptic('light');
-              setMode('form');
-            }}
-            style={[styles.toggleBtn, mode === 'form' && styles.toggleBtnActive]}
-          >
-            <Text
-              style={[styles.toggleText, mode === 'form' && styles.toggleTextActive]}
-            >
-              Form
-            </Text>
-          </Pressable>
-        </View>
-      </View>
+              <MaterialIcons name="content-paste" size={15} color={SteadfastTheme.primaryDark} />
+              <Text style={styles.headerActionText}>Paste</Text>
+            </Pressable>
+          ) : null
+        }
+      />
 
-      <KeyboardAvoidingView
-        behavior={process.env.EXPO_OS === 'ios' ? 'padding' : undefined}
-        style={{ flex: 1 }}
-      >
-        <ScrollView
-          contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={styles.scroll}
-          keyboardShouldPersistTaps="handled"
+      <View style={styles.curvedSheet}>
+        <KeyboardAvoidingView
+          behavior={process.env.EXPO_OS === 'ios' ? 'padding' : undefined}
+          style={{ flex: 1 }}
         >
-          {mode === 'textarea' ? (
-            /* MODE 1: ULTRA-CLEAN LINE-BY-LINE PASTE */
-            <View>
-              <TextInput
-                value={rawText}
-                onChangeText={setRawText}
-                multiline
-                placeholder={`Paste order details, one per line:\n\nCustomer Name\n01712345678\nFull delivery address\n1250\nProduct or note (optional)`}
-                placeholderTextColor={GoogleTheme.muted}
-                style={styles.textarea}
-                textAlignVertical="top"
-              />
+          <ScrollView
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerStyle={styles.scroll}
+            keyboardShouldPersistTaps="handled"
+          >
+            {/* Sliding Mode Switcher */}
+            <SSegmentedControl<OrderInputMode>
+              value={mode}
+              onChange={setMode}
+              options={[
+                { key: 'textarea', label: 'Quick Paste', icon: 'content-paste' },
+                { key: 'form', label: 'Manual Form', icon: 'edit-note' },
+              ]}
+              style={{ marginBottom: 14 }}
+            />
 
-              {/* Subtle 1-row helper strip */}
-              <View style={styles.helperStrip}>
-                <Pressable onPress={handlePasteClipboard} style={styles.actionLink}>
-                  <MaterialIcons
-                    name="content-paste"
-                    size={16}
-                    color={GoogleTheme.primary}
+            {mode === 'textarea' ? (
+              /* MODE 1: LINE-BY-LINE PASTE */
+              <View>
+                <SCard style={{ padding: 14 }}>
+                  <View style={styles.cardTitleRow}>
+                    <Text style={styles.cardSectionTitle}>Smart Order Box</Text>
+                    {parsedDrafts.length > 0 ? (
+                      <SStatusBadge
+                        label={`${validDrafts.length}/${parsedDrafts.length} ready`}
+                        color={
+                          validDrafts.length > 0
+                            ? SteadfastTheme.success
+                            : SteadfastTheme.warning
+                        }
+                        bg={
+                          validDrafts.length > 0
+                            ? SteadfastTheme.successContainer
+                            : SteadfastTheme.warningContainer
+                        }
+                        border={
+                          validDrafts.length > 0
+                            ? SteadfastTheme.successBorder
+                            : SteadfastTheme.warningBorder
+                        }
+                      />
+                    ) : null}
+                  </View>
+
+                  <TextInput
+                    value={rawText}
+                    onChangeText={setRawText}
+                    multiline
+                    placeholder={`Paste customer order, one line each:\n\nNusrat Jahan\n01712345678\nHouse 14, Road 3, Mirpur, Dhaka\n1250\nCotton Panjabi Size L (optional)`}
+                    placeholderTextColor={SteadfastTheme.muted}
+                    style={styles.textarea}
+                    textAlignVertical="top"
                   />
-                  <Text style={styles.actionLinkText}>Paste</Text>
-                </Pressable>
 
-                {parsedDrafts.length <= 1 ? (
-                  <Pressable
-                    onPress={() => {
-                      triggerHaptic('light');
-                      setShowPasteProducts((v) => !v);
-                    }}
-                    style={styles.actionLink}
+                  <View style={styles.helperStrip}>
+                    <Pressable
+                      onPress={handlePasteClipboard}
+                      style={({ pressed }) => [
+                        styles.mintChipBtn,
+                        pressed && { opacity: 0.78 },
+                      ]}
+                    >
+                      <MaterialIcons
+                        name="content-paste"
+                        size={15}
+                        color={SteadfastTheme.primaryDark}
+                      />
+                      <Text style={styles.mintChipText}>Paste</Text>
+                    </Pressable>
+
+                    {parsedDrafts.length <= 1 ? (
+                      <Pressable
+                        onPress={() => {
+                          triggerHaptic('selection');
+                          setShowPasteProducts((v) => !v);
+                        }}
+                        style={({ pressed }) => [
+                          styles.neutralChipBtn,
+                          showPasteProducts && styles.neutralChipBtnActive,
+                          pressed && { opacity: 0.78 },
+                        ]}
+                      >
+                        <MaterialIcons
+                          name={showPasteProducts ? 'expand-less' : 'add-shopping-cart'}
+                          size={15}
+                          color={
+                            showPasteProducts
+                              ? SteadfastTheme.primaryDark
+                              : SteadfastTheme.onSurfaceVariant
+                          }
+                        />
+                        <Text
+                          style={[
+                            styles.neutralChipText,
+                            showPasteProducts && { color: SteadfastTheme.primaryDark },
+                          ]}
+                        >
+                          {attachedCount > 0 || pasteManualText.trim()
+                            ? `Items (${attachedCount || 1})`
+                            : 'Products'}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+
+                    <View style={{ flex: 1 }} />
+
+                    {rawText ? (
+                      <Pressable
+                        onPress={() => {
+                          triggerHaptic('light');
+                          setRawText('');
+                          setFraudResult(null);
+                        }}
+                        hitSlop={8}
+                      >
+                        <Text style={styles.clearText}>Clear</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+
+                  {showPasteProducts && parsedDrafts.length <= 1 ? (
+                    <View style={styles.expandBox}>
+                      <ProductPicker
+                        catalog={products}
+                        mode={settings.productInputMode}
+                        selectedProducts={pasteProducts}
+                        onChangeProducts={setPasteProducts}
+                        manualText={pasteManualText}
+                        onChangeManualText={setPasteManualText}
+                      />
+                    </View>
+                  ) : null}
+                </SCard>
+
+                {/* Live Parsed Preview Cards */}
+                {parsedDrafts.length > 0 ? (
+                  <Animated.View
+                    entering={FadeIn.duration(180).reduceMotion(ReduceMotion.System)}
+                    style={styles.previewWrap}
                   >
-                    <MaterialIcons
-                      name={showPasteProducts ? 'expand-less' : 'add'}
-                      size={17}
-                      color={GoogleTheme.onSurfaceVariant}
-                    />
-                    <Text style={styles.actionLinkMuted}>
-                      {attachedCount > 0 || pasteManualText.trim()
-                        ? `Products (${attachedCount || 1})`
-                        : 'Add products'}
+                    <Text style={styles.previewHeading}>
+                      PARSED PREVIEW ({parsedDrafts.length})
                     </Text>
-                  </Pressable>
-                ) : null}
 
-                <View style={{ flex: 1 }} />
+                    {parsedDrafts.map((draft, idx) => (
+                      <SCard
+                        key={idx}
+                        style={[
+                          styles.previewCard,
+                          draft.warnings.length > 0 && {
+                            borderColor: SteadfastTheme.errorBorder,
+                          },
+                        ]}
+                      >
+                        <View style={styles.previewTop}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                            <View
+                              style={[
+                                styles.indexBadge,
+                                draft.warnings.length > 0 && {
+                                  backgroundColor: SteadfastTheme.errorContainer,
+                                },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.indexBadgeText,
+                                  draft.warnings.length > 0 && {
+                                    color: SteadfastTheme.error,
+                                  },
+                                ]}
+                              >
+                                {idx + 1}
+                              </Text>
+                            </View>
+                            <Text style={styles.previewName} numberOfLines={1}>
+                              {draft.recipient_name || 'Missing name'}
+                            </Text>
+                          </View>
+                          <Text style={[styles.previewCod, SteadfastTheme.tabularNums]}>
+                            {formatBDT(draft.cod_amount)}
+                          </Text>
+                        </View>
 
-                {rawText ? (
-                  <Pressable
-                    onPress={() => {
-                      setRawText('');
-                      setFraudResult(null);
-                    }}
-                    hitSlop={8}
-                  >
-                    <Text style={styles.clearText}>Clear</Text>
-                  </Pressable>
+                        <View style={styles.previewMetaRow}>
+                          <MaterialIcons name="phone-android" size={14} color={SteadfastTheme.muted} />
+                          <Text style={[styles.previewSub, SteadfastTheme.tabularNums]}>
+                            {draft.recipient_phone || 'Missing 11-digit phone'}
+                          </Text>
+                        </View>
+
+                        <View style={styles.previewMetaRow}>
+                          <MaterialIcons name="location-on" size={14} color={SteadfastTheme.muted} />
+                          <Text style={styles.previewAddr} numberOfLines={2}>
+                            {draft.recipient_address || 'Missing address'}
+                          </Text>
+                        </View>
+
+                        {draft.warnings.length > 0 ? (
+                          <View style={styles.warnBox}>
+                            <MaterialIcons
+                              name="error-outline"
+                              size={14}
+                              color={SteadfastTheme.error}
+                            />
+                            <Text style={styles.warnLine}>
+                              {draft.warnings.join(' · ')}
+                            </Text>
+                          </View>
+                        ) : (
+                          <View style={styles.previewActions}>
+                            <Pressable
+                              onPress={() => runFraudCheck(draft.recipient_phone)}
+                              disabled={checkingFraud}
+                              style={styles.previewMintAction}
+                            >
+                              <MaterialIcons
+                                name="verified-user"
+                                size={14}
+                                color={SteadfastTheme.primaryDark}
+                              />
+                              <Text style={styles.previewMintActionText}>
+                                {checkingFraud ? 'Checking…' : 'Risk Check'}
+                              </Text>
+                            </Pressable>
+                            {parsedDrafts.length === 1 ? (
+                              <Pressable
+                                onPress={openDraftInForm}
+                                style={styles.previewOutlineAction}
+                              >
+                                <MaterialIcons
+                                  name="edit"
+                                  size={14}
+                                  color={SteadfastTheme.onSurfaceVariant}
+                                />
+                                <Text style={styles.previewOutlineActionText}>Edit Fields</Text>
+                              </Pressable>
+                            ) : null}
+                          </View>
+                        )}
+                      </SCard>
+                    ))}
+
+                    {fraudResult ? (
+                      <View style={{ marginBottom: 12 }}>
+                        <FraudBadgeCard
+                          phone={fraudResult.phone}
+                          result={fraudResult.data}
+                          onDismiss={() => setFraudResult(null)}
+                        />
+                      </View>
+                    ) : null}
+
+                    <SButton
+                      label={
+                        validDrafts.length > 1
+                          ? `Save ${validDrafts.length} Orders`
+                          : 'Save Order'
+                      }
+                      icon="check-circle"
+                      loading={submitting}
+                      disabled={validDrafts.length === 0}
+                      onPress={handleAcceptPaste}
+                      style={{ marginTop: 4 }}
+                    />
+                  </Animated.View>
                 ) : null}
               </View>
+            ) : (
+              /* MODE 2: CLEAN GROUPED FORM */
+              <View style={{ gap: 14 }}>
+                <SCard>
+                  <Text style={styles.cardSectionTitle}>Customer Details</Text>
+                  <STextField
+                    label="Customer Name"
+                    placeholder="e.g., Nusrat Jahan"
+                    leftIcon="person-outline"
+                    value={recipientName}
+                    onChangeText={setRecipientName}
+                  />
 
-              {showPasteProducts && parsedDrafts.length <= 1 ? (
-                <View style={styles.expandBox}>
+                  <STextField
+                    label="Phone Number (11 digits)"
+                    placeholder="01712345678"
+                    leftIcon="phone-android"
+                    value={recipientPhone}
+                    onChangeText={setRecipientPhone}
+                    keyboardType="phone-pad"
+                    rightSlot={
+                      <Pressable
+                        onPress={() => runFraudCheck(recipientPhone)}
+                        disabled={checkingFraud}
+                        style={styles.inlineCheckPill}
+                        hitSlop={6}
+                      >
+                        <Text style={styles.inlineCheckText}>
+                          {checkingFraud ? '…' : 'Risk Check'}
+                        </Text>
+                      </Pressable>
+                    }
+                  />
+
+                  {fraudResult ? (
+                    <View style={{ marginBottom: 12 }}>
+                      <FraudBadgeCard
+                        phone={fraudResult.phone}
+                        result={fraudResult.data}
+                        onDismiss={() => setFraudResult(null)}
+                      />
+                    </View>
+                  ) : null}
+
+                  <STextField
+                    label="Delivery Address"
+                    placeholder="House, road, area, city"
+                    leftIcon="location-on"
+                    value={recipientAddress}
+                    onChangeText={setRecipientAddress}
+                    multiline
+                    style={{ minHeight: 70 }}
+                    containerStyle={{ marginBottom: 0 }}
+                  />
+                </SCard>
+
+                <SCard>
+                  <Text style={styles.cardSectionTitle}>Parcel & COD</Text>
+
                   <ProductPicker
                     catalog={products}
                     mode={settings.productInputMode}
-                    selectedProducts={pasteProducts}
-                    onChangeProducts={setPasteProducts}
-                    manualText={pasteManualText}
-                    onChangeManualText={setPasteManualText}
+                    selectedProducts={formProducts}
+                    onChangeProducts={setFormProducts}
+                    manualText={formManualText}
+                    onChangeManualText={setFormManualText}
                   />
-                </View>
-              ) : null}
 
-              {/* Crisp Minimal Parsed Preview */}
-              {parsedDrafts.length > 0 ? (
-                <View style={styles.previewWrap}>
-                  {parsedDrafts.map((draft, idx) => (
-                    <View key={idx} style={styles.previewCard}>
-                      <View style={styles.previewTop}>
-                        <Text style={styles.previewName} numberOfLines={1}>
-                          {draft.recipient_name || 'Missing name'}
-                        </Text>
-                        <Text style={[styles.previewCod, GoogleTheme.tabularNums]}>
-                          {formatBDT(draft.cod_amount)}
-                        </Text>
-                      </View>
-                      <Text style={styles.previewSub}>
-                        {draft.recipient_phone || 'Missing 11-digit phone'}
-                      </Text>
-                      <Text style={styles.previewAddr} numberOfLines={2}>
-                        {draft.recipient_address || 'Missing address'}
-                      </Text>
-
-                      {draft.warnings.length > 0 ? (
-                        <Text style={styles.warnLine}>
-                          {draft.warnings.join(' · ')}
-                        </Text>
-                      ) : (
-                        <View style={styles.previewLinks}>
-                          <Pressable
-                            onPress={() => runFraudCheck(draft.recipient_phone)}
-                            disabled={checkingFraud}
-                          >
-                            <Text style={styles.inlineLink}>
-                              {checkingFraud ? 'Checking…' : 'Fraud Check'}
-                            </Text>
-                          </Pressable>
-                          {parsedDrafts.length === 1 ? (
-                            <Pressable onPress={openDraftInForm}>
-                              <Text style={styles.inlineLinkMuted}>Edit fields</Text>
-                            </Pressable>
-                          ) : null}
-                        </View>
-                      )}
-                    </View>
-                  ))}
-
-                  {fraudResult ? (
-                    <FraudBadgeCard
-                      phone={fraudResult.phone}
-                      result={fraudResult.data}
-                      onDismiss={() => setFraudResult(null)}
+                  <View style={styles.twoCol}>
+                    <STextField
+                      label="COD Amount (৳)"
+                      placeholder="1250"
+                      value={codAmount}
+                      onChangeText={setCodAmount}
+                      keyboardType="numeric"
+                      containerStyle={{ flex: 1, marginBottom: 0 }}
                     />
-                  ) : null}
+                    <STextField
+                      label="Invoice ID"
+                      placeholder="Auto"
+                      value={invoice}
+                      onChangeText={setInvoice}
+                      containerStyle={{ flex: 1, marginBottom: 0 }}
+                    />
+                  </View>
+                </SCard>
 
-                  <GButton
-                    label={
-                      validDrafts.length > 1
-                        ? `Accept ${validDrafts.length} Orders`
-                        : 'Accept & Save Order'
-                    }
-                    loading={submitting}
-                    disabled={validDrafts.length === 0}
-                    onPress={handleAcceptPaste}
-                    style={{ marginTop: 16 }}
-                  />
-                </View>
-              ) : null}
-            </View>
-          ) : (
-            /* MODE 2: CLEAN STRUCTURED FORM */
-            <View>
-              <GTextField
-                label="Customer Name"
-                placeholder="John Smith"
-                value={recipientName}
-                onChangeText={setRecipientName}
-              />
-
-              <GTextField
-                label="Phone Number (11 digits)"
-                placeholder="01712345678"
-                value={recipientPhone}
-                onChangeText={setRecipientPhone}
-                keyboardType="phone-pad"
-                rightSlot={
-                  <Pressable
-                    onPress={() => runFraudCheck(recipientPhone)}
-                    disabled={checkingFraud}
-                    hitSlop={8}
-                  >
-                    <Text style={styles.inlineLink}>
-                      {checkingFraud ? '…' : 'Check'}
-                    </Text>
-                  </Pressable>
-                }
-              />
-
-              {fraudResult ? (
-                <View style={{ marginBottom: 14 }}>
-                  <FraudBadgeCard
-                    phone={fraudResult.phone}
-                    result={fraudResult.data}
-                    onDismiss={() => setFraudResult(null)}
-                  />
-                </View>
-              ) : null}
-
-              <GTextField
-                label="Delivery Address"
-                placeholder="House, road, area, city"
-                value={recipientAddress}
-                onChangeText={setRecipientAddress}
-                multiline
-                style={{ minHeight: 70 }}
-              />
-
-              <ProductPicker
-                catalog={products}
-                mode={settings.productInputMode}
-                selectedProducts={formProducts}
-                onChangeProducts={setFormProducts}
-                manualText={formManualText}
-                onChangeManualText={setFormManualText}
-              />
-
-              <View style={styles.twoCol}>
-                <GTextField
-                  label="COD Amount (৳)"
-                  placeholder="1060"
-                  value={codAmount}
-                  onChangeText={setCodAmount}
-                  keyboardType="numeric"
-                  containerStyle={{ flex: 1 }}
-                />
-                <GTextField
-                  label="Invoice ID"
-                  placeholder="Auto"
-                  value={invoice}
-                  onChangeText={setInvoice}
-                  containerStyle={{ flex: 1 }}
+                <SButton
+                  label="Save Order"
+                  icon="check-circle"
+                  loading={submitting}
+                  onPress={handleSaveForm}
                 />
               </View>
-
-              <GTextField
-                label="Note (optional)"
-                placeholder="Delivery instructions"
-                value={note}
-                onChangeText={setNote}
-              />
-
-              <GButton
-                label="Save Order"
-                loading={submitting}
-                onPress={handleSaveForm}
-                style={{ marginTop: 4 }}
-              />
-            </View>
-          )}
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+            )}
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: {
+  root: {
     flex: 1,
-    backgroundColor: GoogleTheme.background,
+    backgroundColor: SteadfastTheme.primary,
   },
-  header: {
+  headerActionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: SteadfastTheme.radius.pill,
+  },
+  headerActionText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: SteadfastTheme.primaryDark,
+  },
+  curvedSheet: {
+    flex: 1,
+    backgroundColor: SteadfastTheme.canvas,
+    borderTopLeftRadius: SteadfastTheme.radius.xl,
+    borderTopRightRadius: SteadfastTheme.radius.xl,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+  },
+  scroll: {
+    padding: SteadfastTheme.space.lg,
+    paddingBottom: 42,
+  },
+  cardTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 12,
+    marginBottom: 10,
   },
-  title: {
-    fontSize: 26,
+  cardSectionTitle: {
+    fontSize: 14,
     fontWeight: '700',
-    color: GoogleTheme.onSurface,
-    letterSpacing: -0.5,
-  },
-  toggle: {
-    flexDirection: 'row',
-    backgroundColor: GoogleTheme.surfaceVariant,
-    borderRadius: 999,
-    padding: 3,
-  },
-  toggleBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  toggleBtnActive: {
-    backgroundColor: GoogleTheme.surface,
-    boxShadow: GoogleTheme.shadows.subtle,
-  },
-  toggleText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: GoogleTheme.onSurfaceVariant,
-  },
-  toggleTextActive: {
-    color: GoogleTheme.primary,
-  },
-  scroll: {
-    paddingHorizontal: 20,
-    paddingTop: 4,
-    paddingBottom: 40,
+    color: SteadfastTheme.onSurface,
+    marginBottom: 10,
   },
   textarea: {
-    minHeight: 180,
-    backgroundColor: GoogleTheme.surfaceVariant,
-    borderRadius: GoogleTheme.radius.lg,
+    minHeight: 168,
+    backgroundColor: SteadfastTheme.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outline,
+    borderRadius: SteadfastTheme.radius.md,
     borderCurve: 'continuous',
-    padding: GoogleTheme.space.lg,
-    fontSize: 15,
+    padding: 14,
+    fontSize: 14.5,
     lineHeight: 22,
-    color: GoogleTheme.onSurface,
+    color: SteadfastTheme.onSurface,
   },
   helperStrip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 16,
-    paddingVertical: 12,
-    paddingHorizontal: 4,
+    gap: 8,
+    marginTop: 12,
   },
-  actionLink: {
+  mintChipBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
+    backgroundColor: SteadfastTheme.primaryContainer,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.primaryBorder,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: SteadfastTheme.radius.pill,
   },
-  actionLinkText: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: GoogleTheme.primary,
+  mintChipText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: SteadfastTheme.primaryDark,
   },
-  actionLinkMuted: {
-    fontSize: 13.5,
+  neutralChipBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: SteadfastTheme.surfaceVariant,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: SteadfastTheme.radius.pill,
+  },
+  neutralChipBtnActive: {
+    backgroundColor: SteadfastTheme.primaryContainerSoft,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.primaryBorder,
+  },
+  neutralChipText: {
+    fontSize: 12.5,
     fontWeight: '600',
-    color: GoogleTheme.onSurfaceVariant,
+    color: SteadfastTheme.onSurfaceVariant,
   },
   clearText: {
-    fontSize: 13.5,
+    fontSize: 13,
     fontWeight: '600',
-    color: GoogleTheme.muted,
+    color: SteadfastTheme.muted,
+    paddingHorizontal: 6,
   },
   expandBox: {
-    marginTop: 4,
-    marginBottom: 8,
+    marginTop: 14,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: SteadfastTheme.divider,
   },
   previewWrap: {
-    marginTop: 8,
+    marginTop: 16,
+  },
+  previewHeading: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: SteadfastTheme.muted,
+    letterSpacing: 0.6,
+    marginBottom: 8,
+    marginLeft: 2,
   },
   previewCard: {
-    backgroundColor: GoogleTheme.canvas,
-    borderRadius: GoogleTheme.radius.md,
-    borderCurve: 'continuous',
-    borderWidth: 1,
-    borderColor: GoogleTheme.primaryBorder05,
-    padding: GoogleTheme.space.lg,
-    marginBottom: GoogleTheme.space.md,
+    padding: 14,
+    marginBottom: 10,
   },
   previewTop: {
     flexDirection: 'row',
@@ -651,48 +797,109 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
+  indexBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: SteadfastTheme.primaryContainer,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  indexBadgeText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: SteadfastTheme.primaryDark,
+  },
   previewName: {
     flex: 1,
-    fontSize: 15.5,
-    fontWeight: '600',
-    color: GoogleTheme.onSurface,
+    fontSize: 15,
+    fontWeight: '700',
+    color: SteadfastTheme.onSurface,
   },
   previewCod: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: GoogleTheme.primary,
+    fontSize: 16.5,
+    fontWeight: '800',
+    color: SteadfastTheme.primaryDark,
+  },
+  previewMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+    marginTop: 6,
   },
   previewSub: {
     fontSize: 13.5,
-    color: GoogleTheme.onSurfaceVariant,
-    marginTop: 3,
+    color: SteadfastTheme.onSurfaceVariant,
+    fontWeight: '500',
   },
   previewAddr: {
-    fontSize: 13.5,
-    color: GoogleTheme.onSurfaceVariant,
-    marginTop: 4,
-    lineHeight: 19,
+    flex: 1,
+    fontSize: 13,
+    color: SteadfastTheme.onSurfaceVariant,
+    lineHeight: 18,
   },
-  warnLine: {
-    fontSize: 12.5,
-    color: GoogleTheme.error,
-    fontWeight: '600',
-    marginTop: 8,
-  },
-  previewLinks: {
+  warnBox: {
     flexDirection: 'row',
-    gap: 18,
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: SteadfastTheme.errorContainer,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
     marginTop: 10,
   },
-  inlineLink: {
-    fontSize: 13,
+  warnLine: {
+    flex: 1,
+    fontSize: 12,
+    color: SteadfastTheme.onErrorContainer,
     fontWeight: '600',
-    color: GoogleTheme.primary,
   },
-  inlineLinkMuted: {
-    fontSize: 13,
+  previewActions: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 11,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: SteadfastTheme.divider,
+  },
+  previewMintAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: SteadfastTheme.primaryContainer,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  previewMintActionText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: SteadfastTheme.primaryDark,
+  },
+  previewOutlineAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: SteadfastTheme.surfaceVariant,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  previewOutlineActionText: {
+    fontSize: 12.5,
     fontWeight: '600',
-    color: GoogleTheme.onSurfaceVariant,
+    color: SteadfastTheme.onSurfaceVariant,
+  },
+  inlineCheckPill: {
+    backgroundColor: SteadfastTheme.primaryContainer,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  inlineCheckText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: SteadfastTheme.primaryDark,
   },
   twoCol: {
     flexDirection: 'row',

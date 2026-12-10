@@ -1,52 +1,379 @@
 import { MaterialIcons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
-import React, { useMemo, useState } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Linking,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  GButton,
-  GEmptyState,
-  GInlineError,
-  GModalSheet,
+  SButton,
+  SEmptyState,
+  SFilterPill,
+  SInlineError,
+  SModalSheet,
+  SPressableScale,
+  SStatusBadge,
+  SteadfastLogoMark,
   triggerHaptic,
-} from '@/components/google-ui';
+} from '@/components/steadfast-ui';
 import {
   formatBDT,
   getDeliveryStatusMeta,
-  GoogleTheme,
-} from '@/constants/google-theme';
+  SteadfastTheme,
+} from '@/constants/steadfast-theme';
 import { useApp } from '@/context/AppContext';
 import { api } from '@/services/api';
 import { Order } from '@/types/models';
 
-type FilterTab = 'all' | 'pending' | 'placed';
+type FilterTab = 'all' | 'pending' | 'in_transit' | 'delivered' | 'cancelled';
+type SortMode = 'newest' | 'cod_desc' | 'pending_first';
+
+const CANCELLED_STATUSES = new Set([
+  'cancelled',
+  'cancelled_approval_pending',
+  'cancelled_return_proccessing',
+  'cancelled_return_rider_assigned',
+  'cancelled_return_received',
+]);
+
+const DELIVERED_STATUSES = new Set([
+  'delivered',
+  'delivered_approval_pending',
+  'partial_delivered',
+  'partial_delivered_approval_pending',
+]);
+
+interface OrderCardProps {
+  item: Order;
+  isAdmin: boolean;
+  bulkMode: boolean;
+  isSelected: boolean;
+  busyOrderId: string | null;
+  onPress: (order: Order) => void;
+  onLongPress: (order: Order) => void;
+  onCall: (phone: string) => void;
+  onCopy: (text: string, label: string) => void;
+  onQuickPlace: (order: Order) => void;
+  onQuickSync: (order: Order) => void;
+}
+
+const OrderCard = memo(function OrderCard({
+  item,
+  isAdmin,
+  bulkMode,
+  isSelected,
+  busyOrderId,
+  onPress,
+  onLongPress,
+  onCall,
+  onCopy,
+  onQuickPlace,
+  onQuickSync,
+}: OrderCardProps) {
+  const isPlaced = item.status === 'placed';
+  const meta = isPlaced
+    ? getDeliveryStatusMeta(item.delivery_status || 'in_review')
+    : getDeliveryStatusMeta(null);
+  const isBusy = busyOrderId === item._id;
+
+  const itemSummary = [
+    ...item.products.map((p) => (p.quantity > 1 ? `${p.name} ×${p.quantity}` : p.name)),
+    item.manualProductText?.trim(),
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  const displayCode =
+    isPlaced && item.consignment_id ? `CN#${item.consignment_id}` : item.invoice;
+
+  const statusIcon = meta.icon as keyof typeof MaterialIcons.glyphMap;
+
+  return (
+    <Pressable
+      onPress={() => onPress(item)}
+      onLongPress={() => onLongPress(item)}
+      style={({ pressed }) => [
+        styles.orderCard,
+        isSelected && styles.orderCardSelected,
+        pressed && styles.orderCardPressed,
+      ]}
+    >
+      {/* Header Row: Status Icon Tile + Customer/Code on Left, COD + Status Pill on Right */}
+      <View style={styles.cardHeader}>
+        {bulkMode ? (
+          <View style={styles.bulkCheckWrap}>
+            <MaterialIcons
+              name={
+                isPlaced
+                  ? 'lock-outline'
+                  : isSelected
+                  ? 'check-box'
+                  : 'check-box-outline-blank'
+              }
+              size={22}
+              color={
+                isPlaced
+                  ? SteadfastTheme.muted
+                  : isSelected
+                  ? SteadfastTheme.primary
+                  : SteadfastTheme.outline
+              }
+            />
+          </View>
+        ) : (
+          <View
+            style={[
+              styles.statusIconTile,
+              { backgroundColor: meta.bg, borderColor: meta.border },
+            ]}
+          >
+            <MaterialIcons name={statusIcon} size={19} color={meta.color} />
+          </View>
+        )}
+
+        <View style={{ flex: 1 }}>
+          <Text style={styles.customerName} numberOfLines={1}>
+            {item.recipient_name}
+          </Text>
+          <View style={styles.codeRow}>
+            <MaterialIcons
+              name={isPlaced ? 'confirmation-number' : 'receipt-long'}
+              size={12}
+              color={SteadfastTheme.muted}
+            />
+            <Text style={[styles.codeText, SteadfastTheme.tabularNums]} numberOfLines={1}>
+              {displayCode}
+            </Text>
+            {isPlaced && item.tracking_code ? (
+              <>
+                <Text style={styles.dotSep}>·</Text>
+                <Text style={styles.trackingMini} numberOfLines={1}>
+                  {item.tracking_code}
+                </Text>
+              </>
+            ) : null}
+          </View>
+        </View>
+
+        <View style={styles.codBlock}>
+          <Text style={[styles.codVal, SteadfastTheme.tabularNums]}>
+            {formatBDT(item.cod_amount)}
+          </Text>
+          <SStatusBadge
+            label={meta.shortLabel}
+            color={meta.color}
+            bg={meta.bg}
+            border={meta.border}
+          />
+        </View>
+      </View>
+
+      {/* Clean Icon-Led Details Surface */}
+      <View style={styles.detailsSurface}>
+        {/* Phone + Quick Call / Copy */}
+        <View style={styles.detailRow}>
+          <View style={[styles.detailIconBadge, { backgroundColor: SteadfastTheme.primaryContainer }]}>
+            <MaterialIcons name="call" size={13} color={SteadfastTheme.primaryDark} />
+          </View>
+          <Text style={[styles.phoneText, SteadfastTheme.tabularNums]} numberOfLines={1}>
+            {item.recipient_phone}
+          </Text>
+          {!bulkMode ? (
+            <View style={styles.miniIconActions}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Call ${item.recipient_name}`}
+                onPress={(e) => {
+                  e.stopPropagation();
+                  onCall(item.recipient_phone);
+                }}
+                style={({ pressed }) => [
+                  styles.mintCircleBtn,
+                  pressed && { opacity: 0.72 },
+                ]}
+                hitSlop={6}
+              >
+                <MaterialIcons name="call" size={14} color={SteadfastTheme.primaryDark} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Copy phone"
+                onPress={(e) => {
+                  e.stopPropagation();
+                  onCopy(item.recipient_phone, 'Phone');
+                }}
+                style={({ pressed }) => [
+                  styles.neutralCircleBtn,
+                  pressed && { opacity: 0.72 },
+                ]}
+                hitSlop={6}
+              >
+                <MaterialIcons name="content-copy" size={13} color={SteadfastTheme.onSurfaceVariant} />
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+
+        {/* Address */}
+        <View style={styles.detailRow}>
+          <View style={[styles.detailIconBadge, { backgroundColor: SteadfastTheme.infoContainer }]}>
+            <MaterialIcons name="location-on" size={13} color={SteadfastTheme.info} />
+          </View>
+          <Text style={styles.addressText} numberOfLines={2}>
+            {item.recipient_address}
+          </Text>
+        </View>
+
+        {/* Products / Items (if any) */}
+        {itemSummary ? (
+          <View style={styles.detailRow}>
+            <View style={[styles.detailIconBadge, { backgroundColor: SteadfastTheme.warningContainer }]}>
+              <MaterialIcons name="inventory-2" size={13} color={SteadfastTheme.warning} />
+            </View>
+            <Text style={styles.itemSummaryText} numberOfLines={1}>
+              {itemSummary}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+
+      {/* Bottom One-Tap Action Strip (hidden in bulk selection mode) */}
+      {!bulkMode ? (
+        <View style={styles.cardFooter}>
+          {!isPlaced && isAdmin ? (
+            <>
+              <Pressable
+                onPress={(e) => {
+                  e.stopPropagation();
+                  onPress(item);
+                }}
+                style={({ pressed }) => [
+                  styles.footerMintBtn,
+                  pressed && { opacity: 0.78 },
+                ]}
+              >
+                <MaterialIcons name="edit" size={15} color={SteadfastTheme.onPrimaryContainer} />
+                <Text style={styles.footerMintText}>Edit</Text>
+              </Pressable>
+              <Pressable
+                disabled={isBusy}
+                onPress={(e) => {
+                  e.stopPropagation();
+                  onQuickPlace(item);
+                }}
+                style={({ pressed }) => [
+                  styles.footerPrimaryBtn,
+                  pressed && { opacity: 0.85 },
+                  isBusy && { opacity: 0.6 },
+                ]}
+              >
+                {isBusy ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <MaterialIcons name="send" size={14} color="#FFFFFF" />
+                )}
+                <Text style={styles.footerPrimaryText}>
+                  {isBusy ? 'Sending…' : 'Send to SteadFast'}
+                </Text>
+              </Pressable>
+            </>
+          ) : isPlaced ? (
+            <>
+              <Pressable
+                onPress={(e) => {
+                  e.stopPropagation();
+                  onCopy(
+                    item.tracking_code || String(item.consignment_id || item.invoice),
+                    'Tracking'
+                  );
+                }}
+                style={({ pressed }) => [
+                  styles.footerMintBtn,
+                  pressed && { opacity: 0.78 },
+                ]}
+              >
+                <MaterialIcons name="content-copy" size={14} color={SteadfastTheme.onPrimaryContainer} />
+                <Text style={styles.footerMintText}>Copy Track</Text>
+              </Pressable>
+              <Pressable
+                disabled={isBusy}
+                onPress={(e) => {
+                  e.stopPropagation();
+                  onQuickSync(item);
+                }}
+                style={({ pressed }) => [
+                  styles.footerOutlineBtn,
+                  pressed && { opacity: 0.78 },
+                ]}
+              >
+                {isBusy ? (
+                  <ActivityIndicator size="small" color={SteadfastTheme.primaryDark} />
+                ) : (
+                  <MaterialIcons name="sync" size={15} color={SteadfastTheme.primaryDark} />
+                )}
+                <Text style={styles.footerOutlineText}>
+                  {isBusy ? 'Syncing…' : 'Refresh'}
+                </Text>
+              </Pressable>
+            </>
+          ) : (
+            <Pressable
+              onPress={(e) => {
+                e.stopPropagation();
+                onPress(item);
+              }}
+              style={({ pressed }) => [
+                styles.footerMintBtn,
+                pressed && { opacity: 0.78 },
+              ]}
+            >
+              <MaterialIcons name="edit" size={15} color={SteadfastTheme.onPrimaryContainer} />
+              <Text style={styles.footerMintText}>Open Order</Text>
+            </Pressable>
+          )}
+        </View>
+      ) : null}
+    </Pressable>
+  );
+});
 
 export default function OrdersScreen() {
+  const insets = useSafeAreaInsets();
   const {
+    user,
     isAdmin,
     orders,
     loadingOrders,
     hasLoadedOrders,
     ordersError,
+    steadfastBalance,
+    loadingBalance,
+    refreshBalance,
     refreshOrders,
     showToast,
   } = useApp();
 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterTab>('all');
+  const [sortMode, setSortMode] = useState<SortMode>('newest');
   const [bulkMode, setBulkMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [placingBulk, setPlacingBulk] = useState(false);
+  const [syncingAll, setSyncingAll] = useState(false);
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [balanceRevealed, setBalanceRevealed] = useState(false);
   const [bulkResults, setBulkResults] = useState<
     | {
         message: string;
@@ -61,21 +388,51 @@ export default function OrdersScreen() {
     | null
   >(null);
 
-  const counts = useMemo(() => {
+  const stats = useMemo(() => {
     let pending = 0;
-    let placed = 0;
+    let inTransit = 0;
+    let delivered = 0;
+    let cancelled = 0;
+    let pendingCod = 0;
+
     for (const o of orders) {
-      if (o.status === 'pending') pending++;
-      else placed++;
+      if (o.status === 'pending') {
+        pending++;
+        pendingCod += Number(o.cod_amount || 0);
+      } else {
+        const ds = o.delivery_status || 'in_review';
+        if (DELIVERED_STATUSES.has(ds)) delivered++;
+        else if (CANCELLED_STATUSES.has(ds)) cancelled++;
+        else inTransit++;
+      }
     }
-    return { all: orders.length, pending, placed };
+    return {
+      all: orders.length,
+      pending,
+      inTransit,
+      delivered,
+      cancelled,
+      pendingCod,
+    };
   }, [orders]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return orders.filter((o) => {
+    const list = orders.filter((o) => {
       if (filter === 'pending' && o.status !== 'pending') return false;
-      if (filter === 'placed' && o.status !== 'placed') return false;
+      if (filter === 'in_transit') {
+        if (o.status !== 'placed') return false;
+        const ds = o.delivery_status || 'in_review';
+        if (DELIVERED_STATUSES.has(ds) || CANCELLED_STATUSES.has(ds)) return false;
+      }
+      if (filter === 'delivered') {
+        if (o.status !== 'placed') return false;
+        if (!DELIVERED_STATUSES.has(o.delivery_status || '')) return false;
+      }
+      if (filter === 'cancelled') {
+        if (o.status !== 'placed') return false;
+        if (!CANCELLED_STATUSES.has(o.delivery_status || '')) return false;
+      }
       if (!q) return true;
       const prodNames = o.products.map((p) => p.name.toLowerCase()).join(' ');
       return (
@@ -89,27 +446,163 @@ export default function OrdersScreen() {
         prodNames.includes(q)
       );
     });
-  }, [orders, filter, search]);
+
+    if (sortMode === 'cod_desc') {
+      return [...list].sort((a, b) => Number(b.cod_amount) - Number(a.cod_amount));
+    }
+    if (sortMode === 'pending_first') {
+      return [...list].sort((a, b) => {
+        if (a.status === b.status) return 0;
+        return a.status === 'pending' ? -1 : 1;
+      });
+    }
+    return list;
+  }, [orders, filter, search, sortMode]);
 
   const pendingVisibleIds = useMemo(
     () => filtered.filter((o) => o.status === 'pending').map((o) => o._id),
     [filtered]
   );
 
-  const toggleSelect = (id: string) => {
-    triggerHaptic('light');
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+  const selectedTotalCod = useMemo(() => {
+    const idSet = new Set(selectedIds);
+    return orders.reduce(
+      (sum, o) => (idSet.has(o._id) ? sum + Number(o.cod_amount || 0) : sum),
+      0
     );
-  };
+  }, [orders, selectedIds]);
 
-  const selectAllPending = () => {
-    triggerHaptic('light');
+  const toggleSelect = useCallback((id: string) => {
+    triggerHaptic('selection');
+    setSelectedIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      if (next.length === 0) {
+        setBulkMode(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const selectAllPending = useCallback(() => {
+    triggerHaptic('selection');
     if (selectedIds.length === pendingVisibleIds.length && pendingVisibleIds.length > 0) {
       setSelectedIds([]);
+      setBulkMode(false);
     } else {
       setSelectedIds(pendingVisibleIds.slice(0, 500));
     }
+  }, [selectedIds.length, pendingVisibleIds]);
+
+  const handleCall = useCallback((phone: string) => {
+    triggerHaptic('light');
+    Linking.openURL(`tel:${phone}`).catch(() => {});
+  }, []);
+
+  const handleCopy = useCallback(
+    async (value: string, label: string) => {
+      await Clipboard.setStringAsync(value).catch(() => {});
+      triggerHaptic('light');
+      showToast(`${label} copied`, 'info');
+    },
+    [showToast]
+  );
+
+  const handleQuickPlace = useCallback(
+    (order: Order) => {
+      if (!isAdmin) return;
+      const execute = async () => {
+        setBusyOrderId(order._id);
+        try {
+          const res = await api.steadfastPlaceOrder(order._id);
+          triggerHaptic('success');
+          showToast(
+            `Placed · ${res.data.tracking_code || `CN#${res.data.consignment_id}`}`,
+            'success'
+          );
+          await refreshOrders();
+        } catch (err: any) {
+          triggerHaptic('error');
+          showToast(err?.message || 'SteadFast placement failed', 'error');
+        } finally {
+          setBusyOrderId(null);
+        }
+      };
+
+      if (process.env.EXPO_OS === 'web') {
+        if (
+          typeof window !== 'undefined' &&
+          window.confirm(`Send ${order.recipient_name} (${formatBDT(order.cod_amount)}) to SteadFast?`)
+        ) {
+          execute();
+        }
+        return;
+      }
+
+      Alert.alert(
+        'Send to SteadFast',
+        `Place ${order.recipient_name} (${formatBDT(order.cod_amount)}) on SteadFast Courier?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Send Now', onPress: execute },
+        ]
+      );
+    },
+    [isAdmin, refreshOrders, showToast]
+  );
+
+  const handleQuickSync = useCallback(
+    async (order: Order) => {
+      if (!order.consignment_id && !order.tracking_code) return;
+      setBusyOrderId(order._id);
+      try {
+        const res = await api.steadfastCheckStatus({
+          type: order.consignment_id ? 'cid_with_return' : 'trackingCode',
+          value: String(order.consignment_id || order.tracking_code),
+          orderId: order._id,
+        });
+        triggerHaptic('success');
+        showToast(`Status: ${getDeliveryStatusMeta(res.delivery_status).label}`, 'success');
+        await refreshOrders();
+      } catch (err: any) {
+        showToast(err?.message || 'Could not refresh status', 'error');
+      } finally {
+        setBusyOrderId(null);
+      }
+    },
+    [refreshOrders, showToast]
+  );
+
+  const handleSyncAll = async () => {
+    if (!isAdmin || syncingAll) return;
+    triggerHaptic('light');
+    setSyncingAll(true);
+    try {
+      const res = await api.steadfastSyncAllStatuses();
+      triggerHaptic('success');
+      showToast(res.message, 'success');
+      await refreshOrders();
+    } catch (err: any) {
+      showToast(err?.message || 'Sync failed', 'error');
+    } finally {
+      setSyncingAll(false);
+    }
+  };
+
+  const handleTapBalance = async () => {
+    triggerHaptic('light');
+    setBalanceRevealed(true);
+    await refreshBalance();
+  };
+
+  const cycleSort = () => {
+    triggerHaptic('selection');
+    setSortMode((prev) =>
+      prev === 'newest'
+        ? 'pending_first'
+        : prev === 'pending_first'
+        ? 'cod_desc'
+        : 'newest'
+    );
   };
 
   const handleBulkPlace = async () => {
@@ -143,7 +636,7 @@ export default function OrdersScreen() {
 
     Alert.alert(
       'Place to SteadFast',
-      `Send ${selectedIds.length} selected order(s) to SteadFast? Once placed, only Admin can edit them.`,
+      `Send ${selectedIds.length} selected order(s) totaling ${formatBDT(selectedTotalCod)} to SteadFast?`,
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Place Orders', onPress: execute },
@@ -151,112 +644,164 @@ export default function OrdersScreen() {
     );
   };
 
-  const renderOrderRow = ({ item }: { item: Order }) => {
-    const isPlaced = item.status === 'placed';
-    const meta = isPlaced
-      ? getDeliveryStatusMeta(item.delivery_status || 'in_review')
-      : getDeliveryStatusMeta(null);
-    const isSelected = selectedIds.includes(item._id);
-    const canSelect = bulkMode && !isPlaced;
+  const handleCardPress = useCallback(
+    (order: Order) => {
+      if (bulkMode && order.status === 'pending') {
+        toggleSelect(order._id);
+      } else {
+        router.push(`/order/${order._id}`);
+      }
+    },
+    [bulkMode, toggleSelect]
+  );
 
-    const itemSummary = [
-      ...item.products.map((p) => (p.quantity > 1 ? `${p.name} ×${p.quantity}` : p.name)),
-      item.manualProductText?.trim(),
-    ]
-      .filter(Boolean)
-      .join(', ');
+  const handleCardLongPress = useCallback(
+    (order: Order) => {
+      if (isAdmin && order.status === 'pending') {
+        triggerHaptic('medium');
+        setBulkMode(true);
+        setFilter('pending');
+        toggleSelect(order._id);
+      }
+    },
+    [isAdmin, toggleSelect]
+  );
 
-    return (
-      <Pressable
-        onPress={() => {
-          if (canSelect) toggleSelect(item._id);
-          else router.push(`/order/${item._id}`);
-        }}
-        onLongPress={() => {
-          if (isAdmin && !isPlaced) {
-            setBulkMode(true);
-            toggleSelect(item._id);
-          }
-        }}
-        style={({ pressed }) => [
-          styles.row,
-          isSelected && styles.rowSelected,
-          pressed && { backgroundColor: GoogleTheme.canvas },
-        ]}
-      >
-        {bulkMode ? (
-          <MaterialIcons
-            name={
-              isPlaced
-                ? 'lock-outline'
-                : isSelected
-                ? 'check-box'
-                : 'check-box-outline-blank'
-            }
-            size={22}
-            color={
-              isPlaced
-                ? GoogleTheme.muted
-                : isSelected
-                ? GoogleTheme.primary
-                : GoogleTheme.outline
-            }
-            style={{ marginRight: 12, marginTop: 2 }}
-          />
-        ) : null}
+  const sortLabel =
+    sortMode === 'newest'
+      ? 'Newest'
+      : sortMode === 'pending_first'
+      ? 'Pending First'
+      : 'Highest COD';
 
-        <View style={{ flex: 1 }}>
-          {/* Line 1: Customer Name & COD Amount */}
-          <View style={styles.rowTop}>
-            <Text style={styles.customerName} numberOfLines={1}>
-              {item.recipient_name}
-            </Text>
-            <Text style={[styles.codAmount, GoogleTheme.tabularNums]}>
-              {formatBDT(item.cod_amount)}
-            </Text>
+  const renderHeader = () => (
+    <View style={styles.listHeaderWrap}>
+      {/* Interactive SteadFast Balance / Pending Summary Strip (matching 6.webp) */}
+      {isAdmin ? (
+        <View style={styles.balanceBanner}>
+          <View style={styles.balanceLeft}>
+            <View style={styles.walletCircle}>
+              <MaterialIcons name="account-balance-wallet" size={20} color="#FFFFFF" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.balanceTitle}>Your SteadFast Balance</Text>
+              <Text style={styles.balanceSub} numberOfLines={1}>
+                {stats.pending} pending · {formatBDT(stats.pendingCod)} queued
+              </Text>
+            </View>
           </View>
 
-          {/* Line 2: Phone & Address */}
-          <Text style={styles.subLine} numberOfLines={1}>
-            {item.recipient_phone} · {item.recipient_address}
-          </Text>
-
-          {/* Line 3: Minimal Status + Product / Tracking */}
-          <View style={styles.rowBottom}>
-            <View style={styles.statusInline}>
-              <View style={[styles.statusDot, { backgroundColor: meta.color }]} />
-              <Text style={[styles.statusLabel, { color: meta.color }]}>
-                {meta.shortLabel}
+          <SPressableScale onPress={handleTapBalance} accessibilityLabel="Check SteadFast balance">
+            <View style={styles.balancePill}>
+              <View style={styles.takaBadge}>
+                {loadingBalance ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.takaSymbol}>৳</Text>
+                )}
+              </View>
+              <Text style={[styles.balancePillText, SteadfastTheme.tabularNums]}>
+                {balanceRevealed && steadfastBalance !== null
+                  ? formatBDT(steadfastBalance).replace('৳', '')
+                  : 'Tap for Balance'}
               </Text>
-              {isPlaced ? (
-                <MaterialIcons
-                  name="lock"
-                  size={12}
-                  color={GoogleTheme.muted}
-                  style={{ marginLeft: 3 }}
-                />
-              ) : null}
             </View>
-
-            <Text style={styles.metaRight} numberOfLines={1}>
-              {isPlaced && item.tracking_code
-                ? item.tracking_code
-                : itemSummary || item.invoice}
-            </Text>
+          </SPressableScale>
+        </View>
+      ) : (
+        <View style={styles.balanceBanner}>
+          <View style={styles.balanceLeft}>
+            <View style={styles.walletCircle}>
+              <MaterialIcons name="local-shipping" size={20} color="#FFFFFF" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.balanceTitle}>Today&apos;s Order Queue</Text>
+              <Text style={styles.balanceSub}>
+                {stats.pending} pending · {stats.inTransit} in transit · {stats.delivered} delivered
+              </Text>
+            </View>
           </View>
         </View>
-      </Pressable>
-    );
-  };
+      )}
 
-  return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
-      {/* Calm Header */}
-      <View style={styles.header}>
-        <Text style={styles.title}>Orders</Text>
-        <View style={styles.headerActions}>
-          {isAdmin && counts.pending > 0 ? (
-            <Pressable
+      {/* Quick Action 4-Tile Strip (matching 6.webp 4-card shortcuts) */}
+      {!search ? (
+        <View style={styles.quickGrid}>
+          <SPressableScale
+            style={styles.quickTileWrap}
+            onPress={() => {
+              triggerHaptic('light');
+              router.push('/(tabs)/create');
+            }}
+          >
+            <View style={styles.quickTile}>
+              <View style={[styles.quickIconBox, { backgroundColor: '#E6F7F2' }]}>
+                <MaterialIcons name="post-add" size={22} color="#00A87E" />
+              </View>
+              <Text style={styles.quickLabel} numberOfLines={1}>
+                Add Order
+              </Text>
+            </View>
+          </SPressableScale>
+
+          <SPressableScale
+            style={styles.quickTileWrap}
+            onPress={() => {
+              triggerHaptic('light');
+              router.push('/courier');
+            }}
+          >
+            <View style={styles.quickTile}>
+              <View style={[styles.quickIconBox, { backgroundColor: '#FEF2F2' }]}>
+                <MaterialIcons name="verified-user" size={21} color="#DC2626" />
+              </View>
+              <Text style={styles.quickLabel} numberOfLines={1}>
+                Risk Check
+              </Text>
+            </View>
+          </SPressableScale>
+
+          {isAdmin ? (
+            <SPressableScale
+              style={styles.quickTileWrap}
+              onPress={handleSyncAll}
+              disabled={syncingAll}
+            >
+              <View style={styles.quickTile}>
+                <View style={[styles.quickIconBox, { backgroundColor: '#EFF6FF' }]}>
+                  {syncingAll ? (
+                    <ActivityIndicator size="small" color="#2563EB" />
+                  ) : (
+                    <MaterialIcons name="sync" size={22} color="#2563EB" />
+                  )}
+                </View>
+                <Text style={styles.quickLabel} numberOfLines={1}>
+                  {syncingAll ? 'Syncing…' : 'Sync Live'}
+                </Text>
+              </View>
+            </SPressableScale>
+          ) : (
+            <SPressableScale
+              style={styles.quickTileWrap}
+              onPress={() => {
+                triggerHaptic('light');
+                router.push('/(tabs)/products');
+              }}
+            >
+              <View style={styles.quickTile}>
+                <View style={[styles.quickIconBox, { backgroundColor: '#EFF6FF' }]}>
+                  <MaterialIcons name="inventory-2" size={21} color="#2563EB" />
+                </View>
+                <Text style={styles.quickLabel} numberOfLines={1}>
+                  Products
+                </Text>
+              </View>
+            </SPressableScale>
+          )}
+
+          {isAdmin ? (
+            <SPressableScale
+              style={styles.quickTileWrap}
               onPress={() => {
                 triggerHaptic('light');
                 if (bulkMode) {
@@ -267,81 +812,128 @@ export default function OrdersScreen() {
                   setFilter('pending');
                 }
               }}
-              style={[styles.textBtn, bulkMode && styles.textBtnActive]}
             >
-              <Text
+              <View
                 style={[
-                  styles.textBtnLabel,
-                  bulkMode && { color: GoogleTheme.onPrimary },
+                  styles.quickTile,
+                  bulkMode && {
+                    borderColor: SteadfastTheme.primary,
+                    backgroundColor: SteadfastTheme.primaryContainerSoft,
+                  },
                 ]}
               >
-                {bulkMode ? 'Done' : 'Bulk Place'}
-              </Text>
-            </Pressable>
-          ) : null}
-          <Pressable
-            onPress={() => router.push('/courier')}
-            style={styles.iconBtn}
-            hitSlop={6}
-          >
-            <MaterialIcons
-              name="local-shipping"
-              size={21}
-              color={GoogleTheme.onSurfaceVariant}
-            />
-          </Pressable>
-        </View>
-      </View>
-
-      {/* Single Clean Google Search Pill */}
-      <View style={styles.searchWrap}>
-        <View style={styles.searchBar}>
-          <MaterialIcons name="search" size={20} color={GoogleTheme.muted} />
-          <TextInput
-            value={search}
-            onChangeText={setSearch}
-            placeholder="Search name, phone, invoice…"
-            placeholderTextColor={GoogleTheme.muted}
-            style={styles.searchInput}
-          />
-          {search ? (
-            <Pressable onPress={() => setSearch('')} hitSlop={8}>
-              <MaterialIcons name="close" size={18} color={GoogleTheme.muted} />
-            </Pressable>
-          ) : null}
-        </View>
-      </View>
-
-      {/* Clean 3-Tab Filter Strip */}
-      <View style={styles.tabRow}>
-        {(
-          [
-            { key: 'all', label: `All (${counts.all})` },
-            { key: 'pending', label: `Pending (${counts.pending})` },
-            { key: 'placed', label: `Placed (${counts.placed})` },
-          ] as { key: FilterTab; label: string }[]
-        ).map((t) => {
-          const active = filter === t.key;
-          return (
-            <Pressable
-              key={t.key}
+                <View style={[styles.quickIconBox, { backgroundColor: '#FFFBEB' }]}>
+                  <MaterialIcons name="playlist-add-check" size={23} color="#D97706" />
+                </View>
+                <Text style={styles.quickLabel} numberOfLines={1}>
+                  {bulkMode ? 'Exit Bulk' : 'Bulk Send'}
+                </Text>
+              </View>
+            </SPressableScale>
+          ) : (
+            <SPressableScale
+              style={styles.quickTileWrap}
               onPress={() => {
                 triggerHaptic('light');
-                setFilter(t.key);
+                router.push('/(tabs)/settings');
               }}
-              style={[styles.tabItem, active && styles.tabItemActive]}
             >
-              <Text style={[styles.tabText, active && styles.tabTextActive]}>
-                {t.label}
-              </Text>
-            </Pressable>
-          );
-        })}
+              <View style={styles.quickTile}>
+                <View style={[styles.quickIconBox, { backgroundColor: '#FFFBEB' }]}>
+                  <MaterialIcons name="tune" size={21} color="#D97706" />
+                </View>
+                <Text style={styles.quickLabel} numberOfLines={1}>
+                  Settings
+                </Text>
+              </View>
+            </SPressableScale>
+          )}
+        </View>
+      ) : null}
+
+      {/* SteadFast Search Bar (matching 7.webp) */}
+      <View style={styles.searchBar}>
+        <TextInput
+          value={search}
+          onChangeText={setSearch}
+          placeholder="Search CN#, phone, name or invoice…"
+          placeholderTextColor={SteadfastTheme.muted}
+          style={styles.searchInput}
+          returnKeyType="search"
+        />
+        {search ? (
+          <Pressable
+            onPress={() => setSearch('')}
+            style={styles.searchClearBtn}
+            hitSlop={8}
+          >
+            <MaterialIcons name="close" size={18} color={SteadfastTheme.onSurfaceVariant} />
+          </Pressable>
+        ) : null}
+        <View style={styles.searchAccentBtn}>
+          <MaterialIcons name="search" size={19} color="#FFFFFF" />
+        </View>
       </View>
 
-      {/* Slim Bulk Selection Bar (Admin only when active) */}
+      {/* Filter Pills with Count Badges + Sort Row */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.filterRow}
+      >
+        <SFilterPill
+          label="All"
+          count={stats.all}
+          selected={filter === 'all'}
+          onPress={() => setFilter('all')}
+        />
+        <SFilterPill
+          label="Pending"
+          count={stats.pending}
+          selected={filter === 'pending'}
+          onPress={() => setFilter('pending')}
+        />
+        <SFilterPill
+          label="In Transit"
+          count={stats.inTransit}
+          selected={filter === 'in_transit'}
+          onPress={() => setFilter('in_transit')}
+        />
+        <SFilterPill
+          label="Delivered"
+          count={stats.delivered}
+          selected={filter === 'delivered'}
+          onPress={() => setFilter('delivered')}
+        />
+        <SFilterPill
+          label="Cancelled"
+          count={stats.cancelled}
+          selected={filter === 'cancelled'}
+          onPress={() => setFilter('cancelled')}
+        />
+      </ScrollView>
+
+      {/* Sub-bar: Result Count + One-Tap Sort */}
+      <View style={styles.subControlRow}>
+        <Text style={[styles.resultCountText, SteadfastTheme.tabularNums]}>
+          {filtered.length} {filtered.length === 1 ? 'order' : 'orders'}
+        </Text>
+        <Pressable
+          onPress={cycleSort}
+          style={({ pressed }) => [styles.sortPill, pressed && { opacity: 0.7 }]}
+          hitSlop={6}
+        >
+          <MaterialIcons name="swap-vert" size={16} color={SteadfastTheme.primaryDark} />
+          <Text style={styles.sortPillText}>{sortLabel}</Text>
+        </Pressable>
+      </View>
+
+      {/* Bulk Selection Control Strip */}
       {isAdmin && bulkMode ? (
-        <View style={styles.bulkBar}>
+        <Animated.View
+          entering={FadeIn.duration(180).reduceMotion(ReduceMotion.System)}
+          style={styles.bulkBar}
+        >
           <Pressable onPress={selectAllPending} style={styles.selectAllBtn}>
             <MaterialIcons
               name={
@@ -351,77 +943,162 @@ export default function OrdersScreen() {
                   : 'check-box-outline-blank'
               }
               size={20}
-              color={GoogleTheme.primary}
+              color={SteadfastTheme.primary}
             />
-            <Text style={styles.selectAllText}>
-              Select all ({pendingVisibleIds.length})
-            </Text>
+            <View>
+              <Text style={styles.selectAllText}>
+                Select all ({pendingVisibleIds.length})
+              </Text>
+              {selectedIds.length > 0 ? (
+                <Text style={[styles.selectAllSub, SteadfastTheme.tabularNums]}>
+                  Total COD: {formatBDT(selectedTotalCod)}
+                </Text>
+              ) : null}
+            </View>
           </Pressable>
-          <GButton
-            label={`Place (${selectedIds.length})`}
+
+          <SButton
+            label={`Send (${selectedIds.length})`}
+            icon="local-shipping"
             compact
             loading={placingBulk}
             disabled={selectedIds.length === 0}
             onPress={handleBulkPlace}
           />
-        </View>
+        </Animated.View>
       ) : null}
 
-      {/* Inline non-blocking error banner (4-state pattern) */}
       {ordersError ? (
-        <GInlineError message={ordersError} onRetry={refreshOrders} />
+        <SInlineError message={ordersError} onRetry={refreshOrders} />
       ) : null}
+    </View>
+  );
 
-      {!hasLoadedOrders && loadingOrders ? (
-        <View style={styles.initialLoader}>
-          <ActivityIndicator size="large" color={GoogleTheme.primary} />
-        </View>
-      ) : (
-        <FlatList
-          data={filtered}
-          keyExtractor={(item) => item._id}
-          renderItem={renderOrderRow}
-          contentInsetAdjustmentBehavior="automatic"
-          ItemSeparatorComponent={() => <View style={styles.separator} />}
-          contentContainerStyle={styles.listContent}
-          refreshControl={
-            <RefreshControl
-              refreshing={loadingOrders}
-              onRefresh={refreshOrders}
-              colors={[GoogleTheme.primary]}
-            />
-          }
-          ListEmptyComponent={
-            <GEmptyState
-              icon={search ? 'search-off' : 'inbox'}
-              title={search ? 'No matching orders' : 'No orders here'}
-              subtitle={
-                search
-                  ? 'Try searching a different phone number or customer name.'
-                  : 'Tap New Order below to paste or enter your first order.'
-              }
-              action={
-                search ? (
-                  <GButton
-                    label="Clear Search"
-                    variant="tonal"
-                    compact
-                    onPress={() => setSearch('')}
-                  />
-                ) : (
-                  <GButton
-                    label="Create Order"
-                    icon="add"
-                    onPress={() => router.push('/(tabs)/create')}
-                  />
-                )
-              }
-            />
-          }
-        />
-      )}
+  return (
+    <View style={styles.root}>
+      {/* Signature SteadFast Emerald Header (matching 6.webp) */}
+      <View style={[styles.emeraldHeader, { paddingTop: Math.max(insets.top, 10) + 6 }]}>
+        <SteadfastLogoMark size={38} inverted />
 
-      <GModalSheet
+        <Pressable
+          onPress={() => router.push('/(tabs)/settings')}
+          style={styles.businessPill}
+        >
+          <MaterialIcons name="storefront" size={17} color={SteadfastTheme.primaryDark} />
+          <View style={{ flex: 1 }}>
+            <View style={styles.businessTopLine}>
+              <Text style={styles.businessMicro}>ORDERFLOW</Text>
+              <View style={styles.roleBadge}>
+                <Text style={styles.roleBadgeText}>
+                  {isAdmin ? '★ ADMIN' : 'STAFF'}
+                </Text>
+              </View>
+            </View>
+            <Text style={styles.businessName} numberOfLines={1}>
+              {user?.name || 'Workspace'}
+            </Text>
+          </View>
+          <MaterialIcons name="keyboard-arrow-down" size={18} color={SteadfastTheme.muted} />
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="SteadFast Courier Hub"
+          onPress={() => {
+            triggerHaptic('light');
+            router.push('/courier');
+          }}
+          style={({ pressed }) => [
+            styles.headerIconBtn,
+            pressed && { backgroundColor: 'rgba(255,255,255,0.26)' },
+          ]}
+          hitSlop={6}
+        >
+          <MaterialIcons name="local-shipping" size={20} color="#FFFFFF" />
+        </Pressable>
+      </View>
+
+      {/* Curved Off-White Content Sheet overlapping Emerald Header */}
+      <View style={styles.curvedSheet}>
+        {!hasLoadedOrders && loadingOrders ? (
+          <View style={styles.initialLoader}>
+            <ActivityIndicator size="large" color={SteadfastTheme.primary} />
+            <Text style={styles.loaderText}>Loading orders…</Text>
+          </View>
+        ) : (
+          <FlatList
+            data={filtered}
+            keyExtractor={(item) => item._id}
+            ListHeaderComponent={renderHeader}
+            renderItem={({ item }) => (
+              <OrderCard
+                item={item}
+                isAdmin={isAdmin}
+                bulkMode={bulkMode}
+                isSelected={selectedIds.includes(item._id)}
+                busyOrderId={busyOrderId}
+                onPress={handleCardPress}
+                onLongPress={handleCardLongPress}
+                onCall={handleCall}
+                onCopy={handleCopy}
+                onQuickPlace={handleQuickPlace}
+                onQuickSync={handleQuickSync}
+              />
+            )}
+            initialNumToRender={10}
+            maxToRenderPerBatch={10}
+            windowSize={7}
+            contentContainerStyle={styles.listContent}
+            refreshControl={
+              <RefreshControl
+                refreshing={loadingOrders}
+                onRefresh={refreshOrders}
+                tintColor={SteadfastTheme.primary}
+                colors={[SteadfastTheme.primary]}
+              />
+            }
+            ListEmptyComponent={
+              <SEmptyState
+                icon={search ? 'search-off' : 'local-shipping'}
+                title={search ? 'No matching orders' : 'No orders in this view'}
+                subtitle={
+                  search
+                    ? 'Try a different phone number, consignment ID, or customer name.'
+                    : filter !== 'all'
+                    ? 'Switch back to All orders or create a new order.'
+                    : 'Tap the + button below to paste or enter your first order.'
+                }
+                action={
+                  search ? (
+                    <SButton
+                      label="Clear Search"
+                      variant="mint"
+                      compact
+                      onPress={() => setSearch('')}
+                    />
+                  ) : filter !== 'all' ? (
+                    <SButton
+                      label="Show All Orders"
+                      variant="mint"
+                      compact
+                      onPress={() => setFilter('all')}
+                    />
+                  ) : (
+                    <SButton
+                      label="Create First Order"
+                      icon="add"
+                      onPress={() => router.push('/(tabs)/create')}
+                    />
+                  )
+                }
+              />
+            }
+          />
+        )}
+      </View>
+
+      {/* Bulk Results Sheet */}
+      <SModalSheet
         visible={Boolean(bulkResults)}
         title="SteadFast Bulk Result"
         subtitle={bulkResults?.message}
@@ -434,226 +1111,544 @@ export default function OrdersScreen() {
                 name={row.status === 'success' ? 'check-circle' : 'error-outline'}
                 size={20}
                 color={
-                  row.status === 'success' ? GoogleTheme.success : GoogleTheme.error
+                  row.status === 'success'
+                    ? SteadfastTheme.success
+                    : SteadfastTheme.error
                 }
               />
               <View style={{ flex: 1 }}>
                 <Text style={styles.resultInvoice}>{row.invoice}</Text>
                 <Text style={styles.resultSub}>
                   {row.status === 'success'
-                    ? `CID #${row.consignment_id} · ${row.tracking_code || ''}`
+                    ? `CN#${row.consignment_id} · ${row.tracking_code || ''}`
                     : row.error || 'Failed'}
                 </Text>
               </View>
             </View>
           ))}
         </View>
-        <GButton
+        <SButton
           label="Done"
           onPress={() => setBulkResults(null)}
           style={{ marginTop: 18 }}
         />
-      </GModalSheet>
-    </SafeAreaView>
+      </SModalSheet>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: {
+  root: {
     flex: 1,
-    backgroundColor: GoogleTheme.background,
+    backgroundColor: SteadfastTheme.primary,
   },
-  header: {
+  emeraldHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 10,
+    gap: 10,
+    paddingHorizontal: SteadfastTheme.space.lg,
+    paddingBottom: 16,
+    backgroundColor: SteadfastTheme.primary,
   },
-  title: {
-    fontSize: 26,
+  businessPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    backgroundColor: SteadfastTheme.surface,
+    borderRadius: 13,
+    borderCurve: 'continuous',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    boxShadow: SteadfastTheme.shadows.subtle,
+  },
+  businessTopLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  businessMicro: {
+    fontSize: 9.5,
     fontWeight: '700',
-    color: GoogleTheme.onSurface,
-    letterSpacing: -0.5,
+    color: SteadfastTheme.muted,
+    letterSpacing: 0.4,
   },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  roleBadge: {
+    backgroundColor: SteadfastTheme.primary,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 4,
   },
-  textBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-    backgroundColor: GoogleTheme.primaryContainer,
+  roleBadgeText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#FFFFFF',
   },
-  textBtnActive: {
-    backgroundColor: GoogleTheme.onSurface,
+  businessName: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: SteadfastTheme.onSurface,
+    marginTop: 1,
   },
-  textBtnLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: GoogleTheme.primary,
-  },
-  iconBtn: {
+  headerIconBtn: {
     width: 38,
     height: 38,
-    borderRadius: 19,
-    backgroundColor: GoogleTheme.surfaceVariant,
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  searchWrap: {
-    paddingHorizontal: 16,
-    paddingBottom: 10,
-  },
-  searchBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: GoogleTheme.surfaceVariant,
-    borderRadius: 999,
-    paddingHorizontal: 16,
-    height: 44,
-    gap: 10,
-  },
-  searchInput: {
+  curvedSheet: {
     flex: 1,
-    fontSize: 15,
-    color: GoogleTheme.onSurface,
+    backgroundColor: SteadfastTheme.canvas,
+    borderTopLeftRadius: SteadfastTheme.radius.xl,
+    borderTopRightRadius: SteadfastTheme.radius.xl,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
   },
-  tabRow: {
-    flexDirection: 'row',
-    paddingHorizontal: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: GoogleTheme.divider,
-    gap: 8,
+  listHeaderWrap: {
+    paddingTop: SteadfastTheme.space.lg,
+    paddingBottom: 6,
   },
-  tabItem: {
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderBottomWidth: 2,
-    borderBottomColor: 'transparent',
-  },
-  tabItemActive: {
-    borderBottomColor: GoogleTheme.primary,
-  },
-  tabText: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: GoogleTheme.onSurfaceVariant,
-  },
-  tabTextActive: {
-    color: GoogleTheme.primary,
-  },
-  bulkBar: {
+  balanceBanner: {
+    marginHorizontal: SteadfastTheme.space.lg,
+    backgroundColor: SteadfastTheme.primaryBanner,
+    borderRadius: SteadfastTheme.radius.lg,
+    borderCurve: 'continuous',
+    paddingHorizontal: 14,
+    paddingVertical: 13,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
+    gap: 10,
+    marginBottom: 12,
+    boxShadow: SteadfastTheme.shadows.card,
+  },
+  balanceLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+  },
+  walletCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  balanceTitle: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  balanceSub: {
+    fontSize: 11.5,
+    color: 'rgba(255, 255, 255, 0.82)',
+    marginTop: 1,
+  },
+  balancePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FFFFFF',
+    paddingVertical: 6,
+    paddingLeft: 6,
+    paddingRight: 11,
+    borderRadius: SteadfastTheme.radius.pill,
+  },
+  takaBadge: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: SteadfastTheme.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  takaSymbol: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  balancePillText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: SteadfastTheme.primaryDark,
+  },
+
+  // 4-Tile Quick Actions
+  quickGrid: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: SteadfastTheme.space.lg,
+    marginBottom: 12,
+  },
+  quickTileWrap: {
+    flex: 1,
+  },
+  quickTile: {
+    backgroundColor: SteadfastTheme.surface,
+    borderRadius: SteadfastTheme.radius.md,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outlineVariant,
+    paddingVertical: 11,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    gap: 6,
+    boxShadow: SteadfastTheme.shadows.subtle,
+  },
+  quickIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickLabel: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: SteadfastTheme.onSurface,
+  },
+
+  // Search Bar
+  searchBar: {
+    marginHorizontal: SteadfastTheme.space.lg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: SteadfastTheme.surface,
+    borderRadius: SteadfastTheme.radius.md,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outline,
+    paddingLeft: 14,
+    paddingRight: 5,
+    height: 46,
+    gap: 6,
+    marginBottom: 12,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 14.5,
+    color: SteadfastTheme.onSurface,
+  },
+  searchClearBtn: {
+    padding: 4,
+  },
+  searchAccentBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    borderCurve: 'continuous',
+    backgroundColor: SteadfastTheme.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  // Filter Row & Sub-bar
+  filterRow: {
+    paddingHorizontal: SteadfastTheme.space.lg,
+    gap: 8,
+    paddingBottom: 10,
+  },
+  subControlRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: SteadfastTheme.space.lg + 2,
+    paddingBottom: 6,
+  },
+  resultCountText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: SteadfastTheme.muted,
+  },
+  sortPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: SteadfastTheme.surface,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outlineVariant,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: SteadfastTheme.radius.pill,
+  },
+  sortPillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: SteadfastTheme.onSurface,
+  },
+
+  // Bulk Bar
+  bulkBar: {
+    marginHorizontal: SteadfastTheme.space.lg,
+    marginTop: 4,
+    marginBottom: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
     paddingVertical: 10,
-    backgroundColor: GoogleTheme.canvas,
-    borderBottomWidth: 1,
-    borderBottomColor: GoogleTheme.divider,
+    backgroundColor: SteadfastTheme.primaryContainerSoft,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.primaryBorder,
+    borderRadius: SteadfastTheme.radius.md,
+    borderCurve: 'continuous',
   },
   selectAllBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
   selectAllText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: GoogleTheme.onSurface,
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: SteadfastTheme.onSurface,
   },
+  selectAllSub: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: SteadfastTheme.primaryDark,
+  },
+
+  // List & Cards
   listContent: {
-    paddingBottom: 24,
+    paddingBottom: 36,
   },
   initialLoader: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 10,
   },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    paddingHorizontal: 20,
-    paddingVertical: 15,
-    backgroundColor: GoogleTheme.surface,
+  loaderText: {
+    fontSize: 13.5,
+    color: SteadfastTheme.muted,
+    fontWeight: '500',
   },
-  rowSelected: {
-    backgroundColor: GoogleTheme.primaryContainer + '55',
+  orderCard: {
+    marginHorizontal: SteadfastTheme.space.lg,
+    marginBottom: 12,
+    backgroundColor: SteadfastTheme.surface,
+    borderRadius: SteadfastTheme.radius.lg,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outlineVariant,
+    padding: 14,
+    boxShadow: SteadfastTheme.shadows.card,
   },
-  separator: {
-    height: 1,
-    backgroundColor: GoogleTheme.divider,
-    marginLeft: 20,
+  orderCardSelected: {
+    borderColor: SteadfastTheme.primary,
+    backgroundColor: SteadfastTheme.primaryContainerSoft,
   },
-  rowTop: {
+  orderCardPressed: {
+    backgroundColor: SteadfastTheme.surfaceSubtle,
+  },
+  cardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
+    gap: 10,
+  },
+  bulkCheckWrap: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  statusIconTile: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   customerName: {
-    flex: 1,
-    fontSize: 15.5,
-    fontWeight: '600',
-    color: GoogleTheme.onSurface,
-  },
-  codAmount: {
     fontSize: 15.5,
     fontWeight: '700',
-    color: GoogleTheme.onSurface,
+    color: SteadfastTheme.onSurface,
   },
-  subLine: {
-    fontSize: 13.5,
-    color: GoogleTheme.onSurfaceVariant,
-    marginTop: 3,
-  },
-  rowBottom: {
+  codeRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 7,
-    gap: 12,
+    gap: 4,
+    marginTop: 2,
   },
-  statusInline: {
+  codeText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: SteadfastTheme.muted,
+  },
+  dotSep: {
+    color: SteadfastTheme.muted,
+  },
+  trackingMini: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: SteadfastTheme.primaryDark,
+    flexShrink: 1,
+  },
+  codBlock: {
+    alignItems: 'flex-end',
+    gap: 4,
+  },
+  codVal: {
+    fontSize: 16.5,
+    fontWeight: '800',
+    color: SteadfastTheme.onSurface,
+    letterSpacing: -0.3,
+  },
+  detailsSurface: {
+    marginTop: 11,
+    backgroundColor: SteadfastTheme.surfaceSubtle,
+    borderRadius: SteadfastTheme.radius.md,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: SteadfastTheme.divider,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    gap: 8,
+  },
+  detailRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  detailIconBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 7,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  phoneText: {
+    flex: 1,
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: SteadfastTheme.onSurface,
+  },
+  miniIconActions: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
-  statusDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
+  mintCircleBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    borderCurve: 'continuous',
+    backgroundColor: SteadfastTheme.primaryContainer,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  statusLabel: {
-    fontSize: 12.5,
-    fontWeight: '600',
+  neutralCircleBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    borderCurve: 'continuous',
+    backgroundColor: SteadfastTheme.surface,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outlineVariant,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  metaRight: {
+  addressText: {
     flex: 1,
-    textAlign: 'right',
-    fontSize: 12.5,
-    color: GoogleTheme.muted,
+    fontSize: 13,
+    color: SteadfastTheme.onSurfaceVariant,
+    lineHeight: 18,
   },
+  itemSummaryText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    color: SteadfastTheme.onSurface,
+  },
+  cardFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 11,
+  },
+  footerMintBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: SteadfastTheme.primaryContainer,
+    borderRadius: SteadfastTheme.radius.sm,
+    borderCurve: 'continuous',
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+  },
+  footerMintText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: SteadfastTheme.onPrimaryContainer,
+  },
+  footerPrimaryBtn: {
+    flex: 1.35,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: SteadfastTheme.primary,
+    borderRadius: SteadfastTheme.radius.sm,
+    borderCurve: 'continuous',
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+  },
+  footerPrimaryText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  footerOutlineBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: SteadfastTheme.surface,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.primaryBorder,
+    borderRadius: SteadfastTheme.radius.sm,
+    borderCurve: 'continuous',
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+  },
+  footerOutlineText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: SteadfastTheme.primaryDark,
+  },
+
+  // Bulk Result Modal
   resultRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     padding: 12,
-    backgroundColor: GoogleTheme.canvas,
+    backgroundColor: SteadfastTheme.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outlineVariant,
     borderRadius: 12,
   },
   resultInvoice: {
     fontSize: 14,
-    fontWeight: '600',
-    color: GoogleTheme.onSurface,
+    fontWeight: '700',
+    color: SteadfastTheme.onSurface,
   },
   resultSub: {
     fontSize: 12.5,
-    color: GoogleTheme.onSurfaceVariant,
+    color: SteadfastTheme.onSurfaceVariant,
     marginTop: 2,
   },
 });

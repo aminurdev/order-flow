@@ -2,26 +2,31 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   FraudBadgeCard,
-  GButton,
-  GChip,
-  GModalSheet,
-  GTextField,
+  SButton,
+  SCard,
+  SFilterPill,
+  SHeader,
+  SModalSheet,
+  SSegmentedControl,
+  SStatusBadge,
+  STextField,
   triggerHaptic,
-} from '@/components/google-ui';
+} from '@/components/steadfast-ui';
 import {
   formatBDT,
   getDeliveryStatusMeta,
-  GoogleTheme,
-} from '@/constants/google-theme';
+  SteadfastTheme,
+} from '@/constants/steadfast-theme';
 import { useApp } from '@/context/AppContext';
 import { api } from '@/services/api';
 import {
@@ -50,11 +55,9 @@ export default function SteadFastScreen() {
 
   const [tab, setTab] = useState<HubTab>('tools');
 
-  // Ping check
   const [pinging, setPinging] = useState(false);
   const [pingInfo, setPingInfo] = useState<string | null>(null);
 
-  // Fraud check (new /fraud_check/score/{phone})
   const [fraudPhone, setFraudPhone] = useState('');
   const [fraudLoading, setFraudLoading] = useState(false);
   const [fraudResult, setFraudResult] = useState<{
@@ -62,7 +65,6 @@ export default function SteadFastScreen() {
     data: FraudCheckResult;
   } | null>(null);
 
-  // Tracking status + timeline
   const [lookupType, setLookupType] = useState<'cid_with_return' | 'invoice' | 'trackingCode'>(
     'cid_with_return'
   );
@@ -71,19 +73,15 @@ export default function SteadFastScreen() {
   const [lookupStatus, setLookupStatus] = useState<SteadFastDeliveryStatus | null>(null);
   const [lookupTimeline, setLookupTimeline] = useState<SteadFastTrackingEvent[] | null>(null);
 
-  // Admin overview: Parcel States + Stats
   const [loadingOverview, setLoadingOverview] = useState(false);
   const [parcelStates, setParcelStates] = useState<SteadFastParcelStates | null>(null);
   const [stats, setStats] = useState<SteadFastStats | null>(null);
 
-  // Admin payouts
   const [loadingPayouts, setLoadingPayouts] = useState(false);
   const [payments, setPayments] = useState<SteadFastPayment[]>([]);
 
-  // Sync all
   const [syncingAll, setSyncingAll] = useState(false);
 
-  // Admin API Keys modal
   const [apiSheetOpen, setApiSheetOpen] = useState(false);
   const [apiKey, setApiKey] = useState(settings.steadfastApiKey || '');
   const [secretKey, setSecretKey] = useState(settings.steadfastSecretKey || '');
@@ -231,351 +229,526 @@ export default function SteadFastScreen() {
     }
   };
 
+  const handleSwitchTab = (next: HubTab) => {
+    setTab(next);
+    if (next === 'overview' && !parcelStates && settings.hasSteadfastCredentials) {
+      loadOverview();
+    }
+    if (next === 'payouts' && payments.length === 0 && settings.hasSteadfastCredentials) {
+      loadPayouts();
+    }
+  };
+
   const lookupMeta = lookupStatus ? getDeliveryStatusMeta(lookupStatus) : null;
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
-      <View style={styles.appBar}>
-        <Pressable onPress={() => router.back()} style={styles.navBtn} hitSlop={8}>
-          <MaterialIcons name="arrow-back" size={22} color={GoogleTheme.onSurface} />
-        </Pressable>
-        <Text style={styles.appBarTitle}>SteadFast Courier</Text>
-        {isAdmin ? (
-          <Pressable onPress={() => setApiSheetOpen(true)} style={styles.keyBtn}>
-            <MaterialIcons name="vpn-key" size={16} color={GoogleTheme.primary} />
-            <Text style={styles.keyBtnText}>API Keys</Text>
-          </Pressable>
-        ) : null}
-      </View>
-
-      {/* Clean Sub-Tabs for Admin */}
-      {isAdmin ? (
-        <View style={styles.tabRow}>
-          {(
-            [
-              { key: 'tools', label: 'Check & Track' },
-              { key: 'overview', label: 'Dashboard' },
-              { key: 'payouts', label: 'Payouts' },
-            ] as { key: HubTab; label: string }[]
-          ).map((t) => (
+    <View style={styles.root}>
+      <SHeader
+        title="SteadFast Hub"
+        subtitle={
+          !isAdmin
+            ? 'Delivery risk check & parcel tracking'
+            : settings.hasSteadfastCredentials
+            ? 'API v1 connected'
+            : 'Configure API keys to unlock live tools'
+        }
+        onBack={() => router.back()}
+        rightSlot={
+          isAdmin ? (
             <Pressable
-              key={t.key}
               onPress={() => {
-                setTab(t.key);
-                if (t.key === 'overview' && !parcelStates && settings.hasSteadfastCredentials) {
-                  loadOverview();
-                }
-                if (t.key === 'payouts' && payments.length === 0 && settings.hasSteadfastCredentials) {
-                  loadPayouts();
-                }
+                triggerHaptic('light');
+                setApiSheetOpen(true);
               }}
-              style={[styles.tabItem, tab === t.key && styles.tabItemActive]}
+              style={({ pressed }) => [
+                styles.headerKeyPill,
+                pressed && { opacity: 0.8 },
+              ]}
             >
-              <Text style={[styles.tabText, tab === t.key && styles.tabTextActive]}>
-                {t.label}
-              </Text>
+              <MaterialIcons name="vpn-key" size={15} color={SteadfastTheme.primaryDark} />
+              <Text style={styles.headerKeyText}>API Keys</Text>
             </Pressable>
-          ))}
-        </View>
-      ) : null}
+          ) : null
+        }
+      />
 
-      <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={styles.scroll}
-        keyboardShouldPersistTaps="handled"
-      >
-        {tab === 'tools' ? (
-          <>
-            {/* Admin Balance & Connectivity Card */}
-            {isAdmin ? (
-              <View style={styles.balanceCard}>
-                <View style={styles.balanceRow}>
-                  <View>
-                    <Text style={styles.balanceLbl}>Current Balance</Text>
-                    <Text style={[styles.balanceVal, GoogleTheme.tabularNums]} selectable>
-                      {steadfastBalance !== null ? formatBDT(steadfastBalance) : '৳ —'}
+      <View style={styles.curvedSheet}>
+        <ScrollView
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={styles.scroll}
+          keyboardShouldPersistTaps="handled"
+        >
+          {isAdmin ? (
+            <SSegmentedControl<HubTab>
+              value={tab}
+              onChange={handleSwitchTab}
+              options={[
+                { key: 'tools', label: 'Risk & Track' },
+                { key: 'overview', label: 'Analytics' },
+                { key: 'payouts', label: 'Payouts' },
+              ]}
+              style={{ marginBottom: 14 }}
+            />
+          ) : null}
+
+          {tab === 'tools' ? (
+            <View style={{ gap: 14 }}>
+              {/* Deep Forest Emerald Wallet Card (matching 9.webp!) */}
+              {isAdmin ? (
+                <View style={styles.walletCard}>
+                  <Text style={styles.walletLabel}>My SteadFast Wallet</Text>
+                  <Text style={[styles.walletBalance, SteadfastTheme.tabularNums]} selectable>
+                    {steadfastBalance !== null ? formatBDT(steadfastBalance) : '৳ —'}
+                  </Text>
+                  <Text style={styles.walletSub}>
+                    Live withdrawable balance from SteadFast Courier
+                  </Text>
+
+                  <View style={styles.walletActions}>
+                    <Pressable
+                      onPress={() => {
+                        triggerHaptic('light');
+                        refreshBalance();
+                      }}
+                      disabled={loadingBalance}
+                      style={({ pressed }) => [
+                        styles.walletWhiteBtn,
+                        pressed && { opacity: 0.85 },
+                      ]}
+                    >
+                      {loadingBalance ? (
+                        <ActivityIndicator size="small" color={SteadfastTheme.primaryDark} />
+                      ) : (
+                        <MaterialIcons name="refresh" size={16} color={SteadfastTheme.primaryDark} />
+                      )}
+                      <Text style={styles.walletWhiteBtnText}>
+                        {loadingBalance ? 'Loading…' : 'Check Balance'}
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={handleSyncAll}
+                      disabled={syncingAll}
+                      style={({ pressed }) => [
+                        styles.walletGhostBtn,
+                        pressed && { opacity: 0.8 },
+                      ]}
+                    >
+                      {syncingAll ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <MaterialIcons name="sync" size={16} color="#FFFFFF" />
+                      )}
+                      <Text style={styles.walletGhostBtnText}>Sync Orders</Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={handlePing}
+                      disabled={pinging}
+                      style={({ pressed }) => [
+                        styles.walletGhostIconBtn,
+                        pressed && { opacity: 0.8 },
+                      ]}
+                      accessibilityLabel="Ping SteadFast API"
+                    >
+                      {pinging ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <MaterialIcons name="wifi-tethering" size={18} color="#FFFFFF" />
+                      )}
+                    </Pressable>
+                  </View>
+
+                  {pingInfo ? (
+                    <View style={styles.pingPill}>
+                      <View style={styles.pingDot} />
+                      <Text style={styles.pingText}>{pingInfo}</Text>
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
+
+              {/* Delivery Risk Check Card (matching 8.webp!) */}
+              <SCard>
+                <View style={styles.cardHeaderRow}>
+                  <View style={[styles.cardIconBox, { backgroundColor: SteadfastTheme.errorContainer }]}>
+                    <MaterialIcons name="verified-user" size={18} color={SteadfastTheme.error} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.cardTitle}>Delivery Risk Check</Text>
+                    <Text style={styles.cardSub}>
+                      Check delivery vs cancel ratio by phone before shipping
                     </Text>
                   </View>
-                  <GButton
-                    label="Refresh"
-                    variant="tonal"
-                    compact
-                    loading={loadingBalance}
-                    onPress={refreshBalance}
-                  />
                 </View>
 
-                <View style={styles.balanceActions}>
-                  <GButton
-                    label="Sync Orders"
-                    icon="sync"
-                    variant="outlined"
-                    compact
-                    loading={syncingAll}
-                    onPress={handleSyncAll}
-                    style={{ flex: 1 }}
+                <View style={styles.searchInputRow}>
+                  <TextInput
+                    placeholder="Enter 11-digit number (017…)"
+                    placeholderTextColor={SteadfastTheme.muted}
+                    value={fraudPhone}
+                    onChangeText={setFraudPhone}
+                    keyboardType="phone-pad"
+                    onSubmitEditing={handleFraudCheck}
+                    style={styles.inlineInput}
                   />
-                  <GButton
-                    label={pinging ? 'Pinging…' : 'Ping API'}
-                    icon="wifi-tethering"
-                    variant="outlined"
-                    compact
-                    loading={pinging}
-                    onPress={handlePing}
-                  />
-                </View>
-                {pingInfo ? <Text style={styles.pingText}>{pingInfo}</Text> : null}
-              </View>
-            ) : null}
-
-            {/* Fraud Check Section (/fraud_check/score/{phone}) */}
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Customer Delivery Record</Text>
-              <GTextField
-                placeholder="01712345678"
-                value={fraudPhone}
-                onChangeText={setFraudPhone}
-                keyboardType="phone-pad"
-                onSubmitEditing={handleFraudCheck}
-                rightSlot={
-                  <Pressable onPress={handleFraudCheck} disabled={fraudLoading} hitSlop={8}>
-                    <Text style={styles.inlineAction}>
-                      {fraudLoading ? 'Checking…' : 'Check'}
-                    </Text>
+                  <Pressable
+                    onPress={handleFraudCheck}
+                    disabled={fraudLoading}
+                    style={({ pressed }) => [
+                      styles.emeraldSquareBtn,
+                      pressed && { opacity: 0.82 },
+                    ]}
+                    accessibilityLabel="Check fraud score"
+                  >
+                    {fraudLoading ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <MaterialIcons name="search" size={21} color="#FFFFFF" />
+                    )}
                   </Pressable>
-                }
-              />
-              {fraudResult ? (
-                <FraudBadgeCard
-                  phone={fraudResult.phone}
-                  result={fraudResult.data}
-                  onDismiss={() => setFraudResult(null)}
-                />
-              ) : null}
-            </View>
-
-            {/* Live Status & Return Status Lookup */}
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Track Delivery Status</Text>
-              <View style={styles.chipRow}>
-                <GChip
-                  label="Consignment ID"
-                  selected={lookupType === 'cid_with_return'}
-                  onPress={() => setLookupType('cid_with_return')}
-                />
-                <GChip
-                  label="Invoice"
-                  selected={lookupType === 'invoice'}
-                  onPress={() => setLookupType('invoice')}
-                />
-                <GChip
-                  label="Tracking Code"
-                  selected={lookupType === 'trackingCode'}
-                  onPress={() => setLookupType('trackingCode')}
-                />
-              </View>
-              <GTextField
-                placeholder={
-                  lookupType === 'cid_with_return'
-                    ? 'e.g., 1424107'
-                    : lookupType === 'invoice'
-                    ? 'e.g., ORD-10231 (also loads timeline)'
-                    : 'e.g., 15BAEB8A'
-                }
-                value={lookupValue}
-                onChangeText={setLookupValue}
-                onSubmitEditing={handleStatusLookup}
-                rightSlot={
-                  <Pressable onPress={handleStatusLookup} disabled={lookupLoading} hitSlop={8}>
-                    <Text style={styles.inlineAction}>
-                      {lookupLoading ? 'Checking…' : 'Track'}
-                    </Text>
-                  </Pressable>
-                }
-              />
-              {lookupMeta && lookupStatus ? (
-                <View style={[styles.statusResult, { backgroundColor: lookupMeta.bg }]}>
-                  <Text style={[styles.statusResultTitle, { color: lookupMeta.color }]}>
-                    {lookupMeta.label}
-                  </Text>
-                  <Text style={styles.statusResultDesc}>{lookupMeta.description}</Text>
                 </View>
-              ) : null}
 
-              {lookupTimeline && lookupTimeline.length > 0 ? (
-                <View style={styles.timelineBox}>
-                  {lookupTimeline.map((ev, idx) => (
-                    <View key={idx} style={styles.timelineRow}>
-                      <View style={styles.timelineDot} />
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.timelineText}>{ev.text}</Text>
-                        <Text style={styles.timelineTime}>
-                          {new Date(ev.created_at).toLocaleString()}
-                        </Text>
+                {fraudResult ? (
+                  <FraudBadgeCard
+                    phone={fraudResult.phone}
+                    result={fraudResult.data}
+                    onDismiss={() => setFraudResult(null)}
+                  />
+                ) : null}
+              </SCard>
+
+              {/* Track Delivery Status Card */}
+              <SCard>
+                <View style={styles.cardHeaderRow}>
+                  <View style={[styles.cardIconBox, { backgroundColor: SteadfastTheme.primaryContainer }]}>
+                    <MaterialIcons name="local-shipping" size={18} color={SteadfastTheme.primaryDark} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.cardTitle}>Track Delivery Status</Text>
+                    <Text style={styles.cardSub}>
+                      Live status & return tracking by CID, Invoice, or Code
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.chipRow}>
+                  <SFilterPill
+                    label="Consignment ID"
+                    selected={lookupType === 'cid_with_return'}
+                    onPress={() => setLookupType('cid_with_return')}
+                  />
+                  <SFilterPill
+                    label="Invoice"
+                    selected={lookupType === 'invoice'}
+                    onPress={() => setLookupType('invoice')}
+                  />
+                  <SFilterPill
+                    label="Tracking Code"
+                    selected={lookupType === 'trackingCode'}
+                    onPress={() => setLookupType('trackingCode')}
+                  />
+                </View>
+
+                <View style={styles.searchInputRow}>
+                  <TextInput
+                    placeholder={
+                      lookupType === 'cid_with_return'
+                        ? 'e.g., 1424107'
+                        : lookupType === 'invoice'
+                        ? 'e.g., ORD-10231 (loads timeline)'
+                        : 'e.g., 15BAEB8A'
+                    }
+                    placeholderTextColor={SteadfastTheme.muted}
+                    value={lookupValue}
+                    onChangeText={setLookupValue}
+                    onSubmitEditing={handleStatusLookup}
+                    style={styles.inlineInput}
+                  />
+                  <Pressable
+                    onPress={handleStatusLookup}
+                    disabled={lookupLoading}
+                    style={({ pressed }) => [
+                      styles.emeraldSquareBtn,
+                      pressed && { opacity: 0.82 },
+                    ]}
+                    accessibilityLabel="Track parcel"
+                  >
+                    {lookupLoading ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <MaterialIcons name="search" size={21} color="#FFFFFF" />
+                    )}
+                  </Pressable>
+                </View>
+
+                {lookupMeta && lookupStatus ? (
+                  <View
+                    style={[
+                      styles.statusResult,
+                      {
+                        backgroundColor: lookupMeta.bg,
+                        borderColor: lookupMeta.border,
+                      },
+                    ]}
+                  >
+                    <SStatusBadge
+                      label={lookupMeta.label}
+                      color={lookupMeta.color}
+                      bg="#FFFFFF"
+                      border={lookupMeta.border}
+                      showDot
+                    />
+                    <Text style={styles.statusResultDesc}>{lookupMeta.description}</Text>
+                  </View>
+                ) : null}
+
+                {lookupTimeline && lookupTimeline.length > 0 ? (
+                  <View style={styles.timelineBox}>
+                    {lookupTimeline.map((ev, idx) => (
+                      <View key={idx} style={styles.timelineRow}>
+                        <View style={styles.timelineRailWrap}>
+                          <View
+                            style={[
+                              styles.timelineDot,
+                              idx === 0 && { backgroundColor: SteadfastTheme.primary },
+                            ]}
+                          />
+                          {idx < lookupTimeline.length - 1 ? (
+                            <View style={styles.timelineLine} />
+                          ) : null}
+                        </View>
+                        <View style={{ flex: 1, paddingBottom: 10 }}>
+                          <Text style={styles.timelineText}>{ev.text}</Text>
+                          <Text style={styles.timelineTime}>
+                            {new Date(ev.created_at).toLocaleString()}
+                          </Text>
+                        </View>
                       </View>
-                    </View>
-                  ))}
-                </View>
-              ) : null}
+                    ))}
+                  </View>
+                ) : null}
+              </SCard>
             </View>
-          </>
-        ) : tab === 'overview' ? (
-          /* ADMIN LIVE PARCEL STATES + 30-DAY STATS */
-          <View>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Live Parcel States</Text>
-              <Pressable onPress={loadOverview} disabled={loadingOverview}>
-                <Text style={styles.inlineAction}>
-                  {loadingOverview ? 'Loading…' : 'Refresh'}
-                </Text>
-              </Pressable>
-            </View>
-
-            {parcelStates ? (
-              <View style={styles.grid}>
-                <View style={styles.statBox}>
-                  <Text style={styles.statNum}>{parcelStates.in_review.count}</Text>
-                  <Text style={styles.statLbl}>In Review</Text>
-                  <Text style={styles.statSub}>
-                    {formatBDT(parcelStates.in_review.cod_amount)}
+          ) : tab === 'overview' ? (
+            /* ADMIN ANALYTICS TAB (matching 10.webp!) */
+            <View style={{ gap: 14 }}>
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle}>LIVE PARCEL STATES</Text>
+                <Pressable onPress={loadOverview} disabled={loadingOverview}>
+                  <Text style={styles.inlineAction}>
+                    {loadingOverview ? 'Loading…' : 'Refresh'}
                   </Text>
-                </View>
-                <View style={styles.statBox}>
-                  <Text style={styles.statNum}>
-                    {parcelStates.delivery_processing.count}
-                  </Text>
-                  <Text style={styles.statLbl}>In Transit</Text>
-                  <Text style={styles.statSub}>
-                    {formatBDT(parcelStates.delivery_processing.cod_amount)}
-                  </Text>
-                </View>
-                <View style={styles.statBox}>
-                  <Text style={styles.statNum}>{parcelStates.cod_processing.count}</Text>
-                  <Text style={styles.statLbl}>COD Processing</Text>
-                  <Text style={styles.statSub}>
-                    {formatBDT(parcelStates.cod_processing.cod_amount)}
-                  </Text>
-                </View>
-                <View style={styles.statBox}>
-                  <Text style={styles.statNum}>{parcelStates.return_requests.count}</Text>
-                  <Text style={styles.statLbl}>Hub Returns</Text>
-                  <Text style={styles.statSub}>Pending answer</Text>
-                </View>
+                </Pressable>
               </View>
-            ) : (
-              <GButton
-                label="Load SteadFast Dashboard"
-                variant="tonal"
-                loading={loadingOverview}
-                onPress={loadOverview}
-              />
-            )}
 
-            {stats ? (
-              <View style={[styles.section, { marginTop: 24 }]}>
-                <Text style={styles.sectionTitle}>
-                  Last 30 Days ({stats.from} → {stats.to})
-                </Text>
-                <View style={styles.statsCard}>
-                  <View style={styles.statsTopRow}>
-                    <View>
-                      <Text style={styles.balanceLbl}>Success Rate</Text>
-                      <Text style={[styles.balanceVal, { color: GoogleTheme.success }]}>
-                        {stats.success_rate}%
+              {parcelStates ? (
+                <View style={styles.grid}>
+                  <View style={styles.statBox}>
+                    <View style={[styles.statIconBox, { backgroundColor: SteadfastTheme.infoContainer }]}>
+                      <MaterialIcons name="schedule" size={18} color={SteadfastTheme.info} />
+                    </View>
+                    <Text style={[styles.statNum, SteadfastTheme.tabularNums]}>
+                      {parcelStates.in_review.count}
+                    </Text>
+                    <Text style={styles.statLbl}>In Review</Text>
+                    <Text style={[styles.statSub, SteadfastTheme.tabularNums]}>
+                      {formatBDT(parcelStates.in_review.cod_amount)}
+                    </Text>
+                  </View>
+
+                  <View style={styles.statBox}>
+                    <View style={[styles.statIconBox, { backgroundColor: SteadfastTheme.primaryContainer }]}>
+                      <MaterialIcons name="local-shipping" size={18} color={SteadfastTheme.primaryDark} />
+                    </View>
+                    <Text style={[styles.statNum, SteadfastTheme.tabularNums]}>
+                      {parcelStates.delivery_processing.count}
+                    </Text>
+                    <Text style={styles.statLbl}>In Transit</Text>
+                    <Text style={[styles.statSub, SteadfastTheme.tabularNums]}>
+                      {formatBDT(parcelStates.delivery_processing.cod_amount)}
+                    </Text>
+                  </View>
+
+                  <View style={styles.statBox}>
+                    <View style={[styles.statIconBox, { backgroundColor: SteadfastTheme.successContainer }]}>
+                      <MaterialIcons name="payments" size={18} color={SteadfastTheme.success} />
+                    </View>
+                    <Text style={[styles.statNum, SteadfastTheme.tabularNums]}>
+                      {parcelStates.cod_processing.count}
+                    </Text>
+                    <Text style={styles.statLbl}>COD Processing</Text>
+                    <Text style={[styles.statSub, SteadfastTheme.tabularNums]}>
+                      {formatBDT(parcelStates.cod_processing.cod_amount)}
+                    </Text>
+                  </View>
+
+                  <View style={styles.statBox}>
+                    <View style={[styles.statIconBox, { backgroundColor: SteadfastTheme.warningContainer }]}>
+                      <MaterialIcons name="assignment-return" size={18} color={SteadfastTheme.warning} />
+                    </View>
+                    <Text style={[styles.statNum, SteadfastTheme.tabularNums]}>
+                      {parcelStates.return_requests.count}
+                    </Text>
+                    <Text style={styles.statLbl}>Hub Returns</Text>
+                    <Text style={styles.statSub}>Pending answer</Text>
+                  </View>
+                </View>
+              ) : (
+                <SButton
+                  label="Load SteadFast Analytics"
+                  icon="bar-chart"
+                  variant="mint"
+                  loading={loadingOverview}
+                  onPress={loadOverview}
+                />
+              )}
+
+              {stats ? (
+                <SCard>
+                  <View style={styles.statsHeader}>
+                    <Text style={styles.cardTitle}>Parcel Summary Stats</Text>
+                    <Text style={styles.statsRange}>
+                      {stats.from} → {stats.to}
+                    </Text>
+                  </View>
+
+                  <View style={styles.kpiRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.kpiLbl}>PARCELS BOOKED</Text>
+                      <Text style={[styles.kpiBig, SteadfastTheme.tabularNums]}>
+                        {stats.total.count}
+                      </Text>
+                      <Text style={[styles.kpiSub, SteadfastTheme.tabularNums]}>
+                        {formatBDT(stats.total.cod_amount)} COD
                       </Text>
                     </View>
-                    <View style={{ alignItems: 'flex-end' }}>
-                      <Text style={styles.balanceLbl}>Total Booked</Text>
-                      <Text style={styles.balanceVal}>{stats.total.count}</Text>
+                    <View style={styles.kpiDivider} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.kpiLbl}>DELIVERY RATE</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <Text
+                          style={[
+                            styles.kpiBig,
+                            SteadfastTheme.tabularNums,
+                            { color: SteadfastTheme.primary },
+                          ]}
+                        >
+                          {stats.success_rate}%
+                        </Text>
+                        <SStatusBadge
+                          label={`${stats.cancel_rate}% RTN`}
+                          color={SteadfastTheme.error}
+                          bg={SteadfastTheme.errorContainer}
+                          border={SteadfastTheme.errorBorder}
+                        />
+                      </View>
                     </View>
                   </View>
 
                   <View style={styles.statsList}>
                     <View style={styles.statsLine}>
                       <Text style={styles.statsLineLbl}>Delivered</Text>
-                      <Text style={styles.statsLineVal}>
+                      <Text style={[styles.statsLineVal, SteadfastTheme.tabularNums]}>
                         {stats.delivered.count} · {formatBDT(stats.delivered.cod_amount)}
                       </Text>
                     </View>
                     <View style={styles.statsLine}>
-                      <Text style={styles.statsLineLbl}>Partial</Text>
-                      <Text style={styles.statsLineVal}>
+                      <Text style={styles.statsLineLbl}>Partial Delivered</Text>
+                      <Text style={[styles.statsLineVal, SteadfastTheme.tabularNums]}>
                         {stats.partial.count} · {formatBDT(stats.partial.cod_amount)}
                       </Text>
                     </View>
                     <View style={styles.statsLine}>
-                      <Text style={styles.statsLineLbl}>Cancelled ({stats.cancel_rate}%)</Text>
-                      <Text style={[styles.statsLineVal, { color: GoogleTheme.error }]}>
+                      <Text style={styles.statsLineLbl}>Cancelled</Text>
+                      <Text
+                        style={[
+                          styles.statsLineVal,
+                          SteadfastTheme.tabularNums,
+                          { color: SteadfastTheme.error },
+                        ]}
+                      >
                         {stats.cancelled.count} · {formatBDT(stats.cancelled.cod_amount)}
                       </Text>
                     </View>
                     <View style={styles.statsLine}>
                       <Text style={styles.statsLineLbl}>With Rider / Approval</Text>
-                      <Text style={styles.statsLineVal}>
+                      <Text style={[styles.statsLineVal, SteadfastTheme.tabularNums]}>
                         {stats.pending.count + stats.approval.count}
                       </Text>
                     </View>
                   </View>
-                </View>
-              </View>
-            ) : null}
-          </View>
-        ) : (
-          /* ADMIN PAYOUTS (/payments) */
-          <View>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Recent Payouts</Text>
-              <Pressable onPress={loadPayouts} disabled={loadingPayouts}>
-                <Text style={styles.inlineAction}>
-                  {loadingPayouts ? 'Loading…' : 'Refresh'}
-                </Text>
-              </Pressable>
+                </SCard>
+              ) : null}
             </View>
-
-            {payments.length === 0 ? (
-              <GButton
-                label="Load Payout History"
-                variant="tonal"
-                loading={loadingPayouts}
-                onPress={loadPayouts}
-              />
-            ) : (
-              <View style={{ gap: 10 }}>
-                {payments.map((p) => (
-                  <View key={p.payment_id} style={styles.payoutRow}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.payoutId}>{p.payment_id}</Text>
-                      <Text style={styles.payoutSub}>
-                        {p.method} · {p.paid_at || p.created_at}
-                      </Text>
-                    </View>
-                    <View style={{ alignItems: 'flex-end' }}>
-                      <Text style={styles.payoutAmt}>{formatBDT(p.amount)}</Text>
-                      <Text style={styles.payoutStatus}>{p.status_label}</Text>
-                    </View>
-                  </View>
-                ))}
+          ) : (
+            /* ADMIN PAYOUTS TAB */
+            <View style={{ gap: 12 }}>
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle}>RECENT PAYOUTS</Text>
+                <Pressable onPress={loadPayouts} disabled={loadingPayouts}>
+                  <Text style={styles.inlineAction}>
+                    {loadingPayouts ? 'Loading…' : 'Refresh'}
+                  </Text>
+                </Pressable>
               </View>
-            )}
-          </View>
-        )}
-      </ScrollView>
+
+              {payments.length === 0 ? (
+                <SButton
+                  label="Load Payout History"
+                  icon="account-balance-wallet"
+                  variant="mint"
+                  loading={loadingPayouts}
+                  onPress={loadPayouts}
+                />
+              ) : (
+                payments.map((p) => (
+                  <SCard key={p.payment_id} style={{ padding: 14 }}>
+                    <View style={styles.payoutRow}>
+                      <View style={styles.payoutIconBox}>
+                        <MaterialIcons name="payments" size={20} color={SteadfastTheme.primaryDark} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.payoutId}>{p.payment_id}</Text>
+                        <Text style={styles.payoutSub}>
+                          {p.method} · {p.paid_at || p.created_at}
+                        </Text>
+                      </View>
+                      <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                        <Text style={[styles.payoutAmt, SteadfastTheme.tabularNums]}>
+                          {formatBDT(p.amount)}
+                        </Text>
+                        <SStatusBadge
+                          label={p.status_label}
+                          color={SteadfastTheme.success}
+                          bg={SteadfastTheme.successContainer}
+                          border={SteadfastTheme.successBorder}
+                        />
+                      </View>
+                    </View>
+                  </SCard>
+                ))
+              )}
+            </View>
+          )}
+        </ScrollView>
+      </View>
 
       {/* Admin SteadFast API Configuration Sheet */}
-      <GModalSheet
+      <SModalSheet
         visible={apiSheetOpen}
         title="SteadFast API Keys"
         subtitle="From SteadFast Courier portal (API v1)"
         onClose={() => setApiSheetOpen(false)}
       >
-        <GTextField
+        <STextField
           label="Api-Key"
           placeholder="Paste Api-Key"
           value={apiKey}
           onChangeText={setApiKey}
           autoCapitalize="none"
         />
-        <GTextField
+        <STextField
           label="Secret-Key"
           placeholder="Paste Secret-Key"
           value={secretKey}
@@ -583,20 +756,20 @@ export default function SteadFastScreen() {
           autoCapitalize="none"
           secureTextEntry
         />
-        <GTextField
+        <STextField
           label="Base URL"
           value={baseUrl}
           onChangeText={setBaseUrl}
           autoCapitalize="none"
         />
         <View style={styles.twoCol}>
-          <GTextField
+          <STextField
             label="Invoice Prefix"
             value={invoicePrefix}
             onChangeText={setInvoicePrefix}
             containerStyle={{ flex: 1 }}
           />
-          <GTextField
+          <STextField
             label="Delivery Charge (৳)"
             value={deliveryCharge}
             onChangeText={setDeliveryCharge}
@@ -604,182 +777,269 @@ export default function SteadFastScreen() {
             containerStyle={{ flex: 1 }}
           />
         </View>
-        <GButton
+        <SButton
           label="Save API Settings"
+          icon="check-circle"
           loading={savingApi}
           onPress={handleSaveApiKeys}
           style={{ marginTop: 6 }}
         />
-      </GModalSheet>
-    </SafeAreaView>
+      </SModalSheet>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: {
+  root: {
     flex: 1,
-    backgroundColor: GoogleTheme.background,
+    backgroundColor: SteadfastTheme.primary,
   },
-  appBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: GoogleTheme.divider,
-    gap: 8,
-  },
-  navBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  appBarTitle: {
-    flex: 1,
-    fontSize: 18,
-    fontWeight: '700',
-    color: GoogleTheme.onSurface,
-  },
-  keyBtn: {
+  headerKeyPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: GoogleTheme.primaryContainer,
-    paddingHorizontal: 12,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 11,
     paddingVertical: 7,
-    borderRadius: 999,
+    borderRadius: SteadfastTheme.radius.pill,
   },
-  keyBtnText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: GoogleTheme.primary,
+  headerKeyText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: SteadfastTheme.primaryDark,
   },
-  tabRow: {
-    flexDirection: 'row',
-    paddingHorizontal: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: GoogleTheme.divider,
-    gap: 8,
-  },
-  tabItem: {
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderBottomWidth: 2,
-    borderBottomColor: 'transparent',
-  },
-  tabItemActive: {
-    borderBottomColor: GoogleTheme.primary,
-  },
-  tabText: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: GoogleTheme.onSurfaceVariant,
-  },
-  tabTextActive: {
-    color: GoogleTheme.primary,
+  curvedSheet: {
+    flex: 1,
+    backgroundColor: SteadfastTheme.canvas,
+    borderTopLeftRadius: SteadfastTheme.radius.xl,
+    borderTopRightRadius: SteadfastTheme.radius.xl,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
   },
   scroll: {
-    padding: 20,
-    paddingBottom: 40,
+    padding: SteadfastTheme.space.lg,
+    paddingBottom: 42,
   },
-  balanceCard: {
-    backgroundColor: GoogleTheme.canvas,
-    borderRadius: GoogleTheme.radius.lg,
+
+  // Deep Forest Emerald Wallet Card
+  walletCard: {
+    backgroundColor: SteadfastTheme.primaryDeep,
+    borderRadius: SteadfastTheme.radius.lg,
     borderCurve: 'continuous',
-    padding: GoogleTheme.space.lg,
-    marginBottom: GoogleTheme.space.xl,
+    padding: 18,
+    alignItems: 'center',
+    boxShadow: SteadfastTheme.shadows.card,
   },
-  balanceRow: {
+  walletLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: 'rgba(255, 255, 255, 0.8)',
+  },
+  walletBalance: {
+    fontSize: 32,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginTop: 4,
+    letterSpacing: -0.6,
+  },
+  walletSub: {
+    fontSize: 12,
+    color: 'rgba(255, 255, 255, 0.72)',
+    marginTop: 4,
+  },
+  walletActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  balanceLbl: {
-    fontSize: 13,
-    color: GoogleTheme.onSurfaceVariant,
-  },
-  balanceVal: {
-    fontSize: 26,
-    fontWeight: '700',
-    color: GoogleTheme.onSurface,
-    marginTop: 2,
-  },
-  balanceActions: {
-    marginTop: 14,
-    flexDirection: 'row',
     gap: 8,
+    marginTop: 16,
+    width: '100%',
+  },
+  walletWhiteBtn: {
+    flex: 1.2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#FFFFFF',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: SteadfastTheme.radius.sm,
+  },
+  walletWhiteBtnText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: SteadfastTheme.primaryDark,
+  },
+  walletGhostBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: SteadfastTheme.radius.sm,
+  },
+  walletGhostBtnText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  walletGhostIconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: SteadfastTheme.radius.sm,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pingPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 12,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: SteadfastTheme.radius.pill,
+  },
+  pingDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: '#34D399',
   },
   pingText: {
-    fontSize: 12,
-    color: GoogleTheme.success,
+    fontSize: 11.5,
+    color: '#ECFDF5',
     fontWeight: '600',
-    marginTop: 10,
   },
-  section: {
-    marginBottom: 24,
-  },
-  sectionHeader: {
+
+  // Tool Cards
+  cardHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 10,
     marginBottom: 12,
   },
-  sectionTitle: {
-    fontSize: 16,
+  cardIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardTitle: {
+    fontSize: 15,
     fontWeight: '700',
-    color: GoogleTheme.onSurface,
-    marginBottom: 10,
+    color: SteadfastTheme.onSurface,
+  },
+  cardSub: {
+    fontSize: 12,
+    color: SteadfastTheme.onSurfaceVariant,
+    marginTop: 1,
+  },
+  searchInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  inlineInput: {
+    flex: 1,
+    height: 46,
+    backgroundColor: SteadfastTheme.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outline,
+    borderRadius: SteadfastTheme.radius.sm,
+    borderCurve: 'continuous',
+    paddingHorizontal: 14,
+    fontSize: 14.5,
+    color: SteadfastTheme.onSurface,
+  },
+  emeraldSquareBtn: {
+    width: 46,
+    height: 46,
+    borderRadius: SteadfastTheme.radius.sm,
+    borderCurve: 'continuous',
+    backgroundColor: SteadfastTheme.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   chipRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: 7,
     marginBottom: 12,
   },
-  inlineAction: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: GoogleTheme.primary,
-  },
   statusResult: {
-    borderRadius: 14,
-    padding: 14,
-  },
-  statusResultTitle: {
-    fontSize: 15,
-    fontWeight: '700',
+    marginTop: 12,
+    borderRadius: SteadfastTheme.radius.sm,
+    borderWidth: 1,
+    padding: 12,
+    alignItems: 'flex-start',
+    gap: 6,
   },
   statusResultDesc: {
     fontSize: 13,
-    color: GoogleTheme.onSurfaceVariant,
-    marginTop: 3,
+    color: SteadfastTheme.onSurface,
+    lineHeight: 18,
   },
   timelineBox: {
     marginTop: 14,
-    gap: 10,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: SteadfastTheme.divider,
   },
   timelineRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
     gap: 10,
   },
+  timelineRailWrap: {
+    alignItems: 'center',
+    width: 14,
+  },
   timelineDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: GoogleTheme.primary,
-    marginTop: 6,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: SteadfastTheme.primaryBorder,
+    marginTop: 5,
+  },
+  timelineLine: {
+    width: 2,
+    flex: 1,
+    backgroundColor: SteadfastTheme.divider,
+    marginTop: 3,
   },
   timelineText: {
     fontSize: 13.5,
-    color: GoogleTheme.onSurface,
+    color: SteadfastTheme.onSurface,
   },
   timelineTime: {
-    fontSize: 12,
-    color: GoogleTheme.muted,
+    fontSize: 11.5,
+    color: SteadfastTheme.muted,
     marginTop: 2,
+  },
+
+  // Analytics
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 2,
+  },
+  sectionTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: SteadfastTheme.muted,
+    letterSpacing: 0.6,
+  },
+  inlineAction: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: SteadfastTheme.primaryDark,
   },
   grid: {
     flexDirection: 'row',
@@ -788,86 +1048,130 @@ const styles = StyleSheet.create({
   },
   statBox: {
     width: '48%',
-    backgroundColor: GoogleTheme.canvas,
-    borderRadius: GoogleTheme.radius.md,
+    flexGrow: 1,
+    backgroundColor: SteadfastTheme.surface,
+    borderRadius: SteadfastTheme.radius.md,
     borderCurve: 'continuous',
-    padding: GoogleTheme.space.md,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outlineVariant,
+    padding: 14,
+    boxShadow: SteadfastTheme.shadows.subtle,
+  },
+  statIconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
   },
   statNum: {
     fontSize: 22,
-    fontWeight: '700',
-    color: GoogleTheme.onSurface,
+    fontWeight: '800',
+    color: SteadfastTheme.onSurface,
   },
   statLbl: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '600',
-    color: GoogleTheme.onSurfaceVariant,
+    color: SteadfastTheme.onSurfaceVariant,
     marginTop: 2,
   },
   statSub: {
     fontSize: 12,
-    color: GoogleTheme.muted,
-    marginTop: 2,
+    fontWeight: '700',
+    color: SteadfastTheme.primaryDark,
+    marginTop: 4,
   },
-  statsCard: {
-    backgroundColor: GoogleTheme.canvas,
-    borderRadius: GoogleTheme.radius.lg,
-    borderCurve: 'continuous',
-    padding: GoogleTheme.space.lg,
-  },
-  statsTopRow: {
+  statsHeader: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  statsRange: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: SteadfastTheme.muted,
+  },
+  kpiRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: GoogleTheme.outlineVariant,
+    borderBottomColor: SteadfastTheme.divider,
+  },
+  kpiDivider: {
+    width: 1,
+    height: 44,
+    backgroundColor: SteadfastTheme.divider,
+    marginHorizontal: 14,
+  },
+  kpiLbl: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: SteadfastTheme.muted,
+    letterSpacing: 0.5,
+  },
+  kpiBig: {
+    fontSize: 24,
+    fontWeight: '800',
+    color: SteadfastTheme.onSurface,
+    marginTop: 2,
+  },
+  kpiSub: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: SteadfastTheme.primaryDark,
+    marginTop: 2,
   },
   statsList: {
-    marginTop: 10,
-    gap: 8,
+    marginTop: 12,
+    gap: 10,
   },
   statsLine: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
   },
   statsLineLbl: {
-    fontSize: 14,
-    color: GoogleTheme.onSurfaceVariant,
+    fontSize: 13.5,
+    color: SteadfastTheme.onSurfaceVariant,
+    fontWeight: '500',
   },
   statsLineVal: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: GoogleTheme.onSurface,
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: SteadfastTheme.onSurface,
   },
+
+  // Payouts
   payoutRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: GoogleTheme.canvas,
-    borderRadius: GoogleTheme.radius.md,
-    borderCurve: 'continuous',
-    padding: GoogleTheme.space.md,
-    gap: GoogleTheme.space.md,
+    gap: 12,
+  },
+  payoutIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: SteadfastTheme.primaryContainer,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   payoutId: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: GoogleTheme.onSurface,
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: SteadfastTheme.onSurface,
   },
   payoutSub: {
-    fontSize: 12.5,
-    color: GoogleTheme.muted,
+    fontSize: 12,
+    color: SteadfastTheme.onSurfaceVariant,
     marginTop: 2,
   },
   payoutAmt: {
-    fontSize: 15.5,
-    fontWeight: '700',
-    color: GoogleTheme.onSurface,
-  },
-  payoutStatus: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: GoogleTheme.success,
-    marginTop: 2,
+    fontSize: 16,
+    fontWeight: '800',
+    color: SteadfastTheme.onSurface,
   },
   twoCol: {
     flexDirection: 'row',

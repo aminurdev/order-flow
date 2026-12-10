@@ -12,16 +12,17 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import {
-  GButton,
-  GChip,
-  GEmptyState,
-  GModalSheet,
-  GTextField,
+  SButton,
+  SEmptyState,
+  SHeader,
+  SModalSheet,
+  SSegmentedControl,
+  SStatusBadge,
+  STextField,
   triggerHaptic,
-} from '@/components/google-ui';
-import { GoogleTheme } from '@/constants/google-theme';
+} from '@/components/steadfast-ui';
+import { SteadfastTheme } from '@/constants/steadfast-theme';
 import { useApp } from '@/context/AppContext';
 import { api } from '@/services/api';
 import { User, UserRole } from '@/types/models';
@@ -59,6 +60,7 @@ export default function TeamUsersScreen() {
   }, [loadUsers]);
 
   const openCreate = () => {
+    triggerHaptic('light');
     setEditing(null);
     setName('');
     setEmail('');
@@ -70,6 +72,7 @@ export default function TeamUsersScreen() {
   };
 
   const openEdit = (target: User) => {
+    triggerHaptic('light');
     setEditing(target);
     setName(target.name);
     setEmail(target.email);
@@ -151,92 +154,136 @@ export default function TeamUsersScreen() {
 
   if (!isAdmin) {
     return (
-      <SafeAreaView style={styles.safe}>
-        <GEmptyState
-          icon="lock"
-          title="Admin access only"
-          subtitle="Only Admins can create and manage user accounts."
-          action={<GButton label="Go Back" onPress={() => router.back()} />}
-        />
-      </SafeAreaView>
+      <View style={styles.root}>
+        <SHeader title="Team & Users" onBack={() => router.back()} />
+        <View style={styles.curvedSheet}>
+          <SEmptyState
+            icon="lock"
+            title="Admin access only"
+            subtitle="Only Admins can create and manage user accounts."
+            action={<SButton label="Go Back" onPress={() => router.back()} />}
+          />
+        </View>
+      </View>
     );
   }
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
-      <View style={styles.appBar}>
-        <Pressable onPress={() => router.back()} style={styles.navBtn} hitSlop={8}>
-          <MaterialIcons name="arrow-back" size={22} color={GoogleTheme.onSurface} />
-        </Pressable>
-        <Text style={styles.appBarTitle}>Team & Users</Text>
-        <Pressable onPress={openCreate} style={styles.addBtn}>
-          <MaterialIcons name="add" size={18} color={GoogleTheme.primary} />
-          <Text style={styles.addBtnText}>Add</Text>
-        </Pressable>
-      </View>
-
-      <FlatList
-        data={users}
-        keyExtractor={(item) => item._id}
-        ItemSeparatorComponent={() => <View style={styles.separator} />}
-        refreshControl={
-          <RefreshControl
-            refreshing={loading}
-            onRefresh={loadUsers}
-            colors={[GoogleTheme.primary]}
-          />
-        }
-        renderItem={({ item }) => (
+    <View style={styles.root}>
+      <SHeader
+        title="Team & Users"
+        subtitle={`${users.length} account${users.length === 1 ? '' : 's'}`}
+        onBack={() => router.back()}
+        rightSlot={
           <Pressable
-            onPress={() => openEdit(item)}
+            onPress={openCreate}
             style={({ pressed }) => [
-              styles.row,
-              pressed && { backgroundColor: GoogleTheme.canvas },
+              styles.headerAddBtn,
+              pressed && { opacity: 0.8 },
             ]}
           >
-            <View
-              style={[
-                styles.avatar,
-                item.role === 'admin' && { backgroundColor: GoogleTheme.primaryContainer },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.avatarText,
-                  item.role === 'admin' && { color: GoogleTheme.primary },
-                ]}
-              >
-                {item.name.slice(0, 1).toUpperCase()}
-              </Text>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.name} numberOfLines={1}>
-                {item.name}
-                {item._id === user?._id ? ' (You)' : ''}
-              </Text>
-              <Text style={styles.sub} numberOfLines={1}>
-                {item.email} · {item.role === 'admin' ? 'Admin' : 'Staff'}
-                {!item.active ? ' · Disabled' : ''}
-              </Text>
-            </View>
-            <MaterialIcons name="chevron-right" size={20} color={GoogleTheme.outline} />
+            <MaterialIcons name="add" size={17} color={SteadfastTheme.primaryDark} />
+            <Text style={styles.headerAddText}>Add</Text>
           </Pressable>
-        )}
+        }
       />
 
-      <GModalSheet
+      <View style={styles.curvedSheet}>
+        <FlatList
+          data={users}
+          keyExtractor={(item) => item._id}
+          contentContainerStyle={styles.listContent}
+          refreshControl={
+            <RefreshControl
+              refreshing={loading}
+              onRefresh={loadUsers}
+              tintColor={SteadfastTheme.primary}
+              colors={[SteadfastTheme.primary]}
+            />
+          }
+          renderItem={({ item }) => (
+            <Pressable
+              onPress={() => openEdit(item)}
+              style={({ pressed }) => [
+                styles.userCard,
+                pressed && { backgroundColor: SteadfastTheme.surfaceSubtle },
+              ]}
+            >
+              <View
+                style={[
+                  styles.avatar,
+                  item.role === 'admin' && {
+                    backgroundColor: SteadfastTheme.primaryContainer,
+                    borderColor: SteadfastTheme.primaryBorder,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.avatarText,
+                    item.role === 'admin' && { color: SteadfastTheme.primaryDark },
+                  ]}
+                >
+                  {item.name.slice(0, 1).toUpperCase()}
+                </Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.name} numberOfLines={1}>
+                  {item.name}
+                  {item._id === user?._id ? ' (You)' : ''}
+                </Text>
+                <Text style={styles.sub} numberOfLines={1}>
+                  {item.email}
+                </Text>
+                <View style={styles.badgeRow}>
+                  <SStatusBadge
+                    label={item.role === 'admin' ? 'Admin' : 'Staff Agent'}
+                    color={
+                      item.role === 'admin'
+                        ? SteadfastTheme.primaryDark
+                        : SteadfastTheme.onSurfaceVariant
+                    }
+                    bg={
+                      item.role === 'admin'
+                        ? SteadfastTheme.primaryContainer
+                        : SteadfastTheme.surfaceVariant
+                    }
+                    border={
+                      item.role === 'admin'
+                        ? SteadfastTheme.primaryBorder
+                        : SteadfastTheme.outline
+                    }
+                  />
+                  {!item.active ? (
+                    <SStatusBadge
+                      label="Disabled"
+                      color={SteadfastTheme.error}
+                      bg={SteadfastTheme.errorContainer}
+                      border={SteadfastTheme.errorBorder}
+                    />
+                  ) : null}
+                </View>
+              </View>
+              <MaterialIcons name="chevron-right" size={20} color={SteadfastTheme.muted} />
+            </Pressable>
+          )}
+        />
+      </View>
+
+      <SModalSheet
         visible={modalOpen}
         title={editing ? 'Edit User' : 'Create User'}
+        subtitle="Manage team access to OrderFlow"
         onClose={() => setModalOpen(false)}
       >
-        <GTextField
+        <STextField
           label="Full Name"
           placeholder="Rahim Uddin"
           value={name}
           onChangeText={setName}
         />
         {!editing ? (
-          <GTextField
+          <STextField
             label="Email"
             placeholder="rahim@company.com"
             value={email}
@@ -245,14 +292,14 @@ export default function TeamUsersScreen() {
             autoCapitalize="none"
           />
         ) : null}
-        <GTextField
+        <STextField
           label="Phone (optional)"
           placeholder="01712345678"
           value={phone}
           onChangeText={setPhone}
           keyboardType="phone-pad"
         />
-        <GTextField
+        <STextField
           label={editing ? 'New Password (optional)' : 'Password'}
           placeholder={editing ? 'Leave blank to keep current' : 'Min 4 characters'}
           value={password}
@@ -261,18 +308,15 @@ export default function TeamUsersScreen() {
         />
 
         <Text style={styles.fieldLbl}>Role</Text>
-        <View style={styles.chipRow}>
-          <GChip
-            label="Staff Agent"
-            selected={role === 'user'}
-            onPress={() => setRole('user')}
-          />
-          <GChip
-            label="Admin"
-            selected={role === 'admin'}
-            onPress={() => setRole('admin')}
-          />
-        </View>
+        <SSegmentedControl<UserRole>
+          value={role}
+          onChange={setRole}
+          options={[
+            { key: 'user', label: 'Staff Agent', icon: 'badge' },
+            { key: 'admin', label: 'Admin', icon: 'storefront' },
+          ]}
+          style={{ marginBottom: 10 }}
+        />
 
         {editing && editing._id !== user?._id ? (
           <View style={styles.switchRow}>
@@ -281,119 +325,115 @@ export default function TeamUsersScreen() {
               value={active}
               onValueChange={setActive}
               trackColor={{
-                false: GoogleTheme.outline,
-                true: GoogleTheme.primaryContainer,
+                false: SteadfastTheme.outline,
+                true: SteadfastTheme.primaryBorder,
               }}
-              thumbColor={active ? GoogleTheme.primary : '#f4f3f4'}
+              thumbColor={active ? SteadfastTheme.primary : '#f4f3f4'}
             />
           </View>
         ) : null}
 
-        <GButton
+        <SButton
           label={editing ? 'Save Changes' : 'Create Account'}
+          icon="check-circle"
           loading={saving}
           onPress={handleSave}
-          style={{ marginTop: 14 }}
+          style={{ marginTop: 12 }}
         />
 
         {editing && editing._id !== user?._id ? (
-          <GButton
+          <SButton
             label="Delete User"
-            variant="text"
+            variant="dangerSoft"
+            icon="delete-outline"
+            compact
             onPress={handleDelete}
-            style={{ marginTop: 6 }}
+            style={{ marginTop: 10 }}
           />
         ) : null}
-      </GModalSheet>
-    </SafeAreaView>
+      </SModalSheet>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: {
+  root: {
     flex: 1,
-    backgroundColor: GoogleTheme.background,
+    backgroundColor: SteadfastTheme.primary,
   },
-  appBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: GoogleTheme.divider,
-    gap: 8,
-  },
-  navBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  appBarTitle: {
-    flex: 1,
-    fontSize: 18,
-    fontWeight: '700',
-    color: GoogleTheme.onSurface,
-  },
-  addBtn: {
+  headerAddBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: GoogleTheme.primaryContainer,
-    paddingHorizontal: 14,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 13,
     paddingVertical: 7,
-    borderRadius: 999,
+    borderRadius: SteadfastTheme.radius.pill,
   },
-  addBtnText: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: GoogleTheme.primary,
+  headerAddText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: SteadfastTheme.primaryDark,
   },
-  row: {
+  curvedSheet: {
+    flex: 1,
+    backgroundColor: SteadfastTheme.canvas,
+    borderTopLeftRadius: SteadfastTheme.radius.xl,
+    borderTopRightRadius: SteadfastTheme.radius.xl,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+  },
+  listContent: {
+    padding: SteadfastTheme.space.lg,
+    paddingBottom: 32,
+  },
+  userCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    gap: 14,
-  },
-  separator: {
-    height: 1,
-    backgroundColor: GoogleTheme.divider,
-    marginLeft: 74,
+    backgroundColor: SteadfastTheme.surface,
+    borderRadius: SteadfastTheme.radius.lg,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outlineVariant,
+    padding: 14,
+    gap: 12,
+    marginBottom: 10,
+    boxShadow: SteadfastTheme.shadows.subtle,
   },
   avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: GoogleTheme.surfaceVariant,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: SteadfastTheme.surfaceVariant,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outline,
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarText: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: GoogleTheme.onSurfaceVariant,
+    fontSize: 17,
+    fontWeight: '800',
+    color: SteadfastTheme.onSurfaceVariant,
   },
   name: {
-    fontSize: 15.5,
-    fontWeight: '600',
-    color: GoogleTheme.onSurface,
+    fontSize: 15,
+    fontWeight: '700',
+    color: SteadfastTheme.onSurface,
   },
   sub: {
-    fontSize: 13,
-    color: GoogleTheme.onSurfaceVariant,
-    marginTop: 2,
+    fontSize: 12.5,
+    color: SteadfastTheme.onSurfaceVariant,
+    marginTop: 1,
+  },
+  badgeRow: {
+    flexDirection: 'row',
+    gap: 6,
+    marginTop: 6,
   },
   fieldLbl: {
     fontSize: 12.5,
-    fontWeight: '600',
-    color: GoogleTheme.onSurfaceVariant,
-    marginBottom: 8,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    gap: 8,
+    fontWeight: '700',
+    color: SteadfastTheme.onSurfaceVariant,
     marginBottom: 8,
   },
   switchRow: {
@@ -403,8 +443,8 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   switchLbl: {
-    fontSize: 15,
-    fontWeight: '500',
-    color: GoogleTheme.onSurface,
+    fontSize: 14.5,
+    fontWeight: '600',
+    color: SteadfastTheme.onSurface,
   },
 });

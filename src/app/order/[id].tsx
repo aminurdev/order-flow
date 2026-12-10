@@ -15,21 +15,23 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ProductPicker } from '@/components/product-picker';
 import {
   FraudBadgeCard,
-  GButton,
-  GChip,
-  GModalSheet,
-  GTextField,
+  SButton,
+  SCard,
+  SHeader,
+  SModalSheet,
+  SSegmentedControl,
+  SStatusBadge,
+  STextField,
   triggerHaptic,
-} from '@/components/google-ui';
-import { ProductPicker } from '@/components/product-picker';
+} from '@/components/steadfast-ui';
 import {
   formatBDT,
   getDeliveryStatusMeta,
-  GoogleTheme,
-} from '@/constants/google-theme';
+  SteadfastTheme,
+} from '@/constants/steadfast-theme';
 import { useApp } from '@/context/AppContext';
 import { api } from '@/services/api';
 import {
@@ -66,11 +68,9 @@ export default function OrderDetailScreen() {
   const [fraudLoading, setFraudLoading] = useState(false);
   const [fraudResult, setFraudResult] = useState<FraudCheckResult | null>(null);
 
-  // Tracking timeline
   const [timeline, setTimeline] = useState<SteadFastTrackingEvent[] | null>(null);
   const [loadingTimeline, setLoadingTimeline] = useState(false);
 
-  // Return request modal (Admin)
   const [returnModalOpen, setReturnModalOpen] = useState(false);
   const [returnReason, setReturnReason] = useState('');
   const [submittingReturn, setSubmittingReturn] = useState(false);
@@ -109,22 +109,24 @@ export default function OrderDetailScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.safe}>
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color={GoogleTheme.primary} />
+      <View style={styles.root}>
+        <SHeader title="Order Details" onBack={() => router.back()} />
+        <View style={[styles.curvedSheet, styles.center]}>
+          <ActivityIndicator size="large" color={SteadfastTheme.primary} />
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 
   if (!order) {
     return (
-      <SafeAreaView style={styles.safe}>
-        <View style={styles.center}>
+      <View style={styles.root}>
+        <SHeader title="Order Details" onBack={() => router.back()} />
+        <View style={[styles.curvedSheet, styles.center]}>
           <Text style={styles.notFound}>Order not found</Text>
-          <GButton label="Go Back" onPress={() => router.back()} style={{ marginTop: 12 }} />
+          <SButton label="Go Back" onPress={() => router.back()} style={{ marginTop: 14 }} />
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 
@@ -138,6 +140,18 @@ export default function OrderDetailScreen() {
     await Clipboard.setStringAsync(value).catch(() => {});
     triggerHaptic('light');
     showToast(`${label} copied`, 'info');
+  };
+
+  const copyFullCustomer = () => {
+    const summary = [
+      order.recipient_name,
+      order.recipient_phone,
+      order.recipient_address,
+      `COD: ${formatBDT(order.cod_amount)}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    copyText(summary, 'Order info');
   };
 
   const handleSaveEdit = async () => {
@@ -225,7 +239,7 @@ export default function OrderDetailScreen() {
         setEditing(false);
         triggerHaptic('success');
         showToast(
-          `Placed · ${res.data.tracking_code || res.data.consignment_id}`,
+          `Placed · ${res.data.tracking_code || `CN#${res.data.consignment_id}`}`,
           'success'
         );
         await refreshOrders();
@@ -267,7 +281,7 @@ export default function OrderDetailScreen() {
       });
       if (res.order) setOrder(res.order);
       triggerHaptic('success');
-      showToast(`Status: ${res.delivery_status}`, 'success');
+      showToast(`Status: ${getDeliveryStatusMeta(res.delivery_status).label}`, 'success');
       await refreshOrders();
     } catch (err: any) {
       showToast(err?.message || 'Status refresh failed', 'error');
@@ -313,7 +327,7 @@ export default function OrderDetailScreen() {
     try {
       const data = await api.steadfastFraudCheck(order.recipient_phone);
       setFraudResult(data);
-      triggerHaptic('light');
+      triggerHaptic('success');
     } catch (err: any) {
       showToast(err?.message || 'Fraud check failed', 'error');
     } finally {
@@ -322,376 +336,450 @@ export default function OrderDetailScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
-      {/* Minimal Top Bar */}
-      <View style={styles.appBar}>
-        <Pressable onPress={() => router.back()} style={styles.navBtn} hitSlop={8}>
-          <MaterialIcons name="arrow-back" size={22} color={GoogleTheme.onSurface} />
-        </Pressable>
+    <View style={styles.root}>
+      <SHeader
+        title={order.invoice}
+        subtitle={
+          isPlaced && order.consignment_id
+            ? `CN#${order.consignment_id}`
+            : `Created by ${order.createdByName}`
+        }
+        onBack={() => router.back()}
+        onTitlePress={() => copyText(order.invoice, 'Invoice ID')}
+        rightSlot={
+          canModify && !editing ? (
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Edit order"
+                onPress={() => {
+                  triggerHaptic('light');
+                  setEditing(true);
+                }}
+                style={styles.headerBtn}
+                hitSlop={6}
+              >
+                <MaterialIcons name="edit" size={19} color="#FFFFFF" />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Delete order"
+                onPress={handleDelete}
+                style={[styles.headerBtn, styles.headerBtnDanger]}
+                hitSlop={6}
+              >
+                <MaterialIcons name="delete-outline" size={19} color="#FFFFFF" />
+              </Pressable>
+            </View>
+          ) : editing ? (
+            <Pressable
+              onPress={() => {
+                hydrateForm(order);
+                setEditing(false);
+              }}
+              style={styles.headerCancelPill}
+              hitSlop={8}
+            >
+              <Text style={styles.headerCancelText}>Cancel</Text>
+            </Pressable>
+          ) : (
+            <View style={styles.headerLockPill}>
+              <MaterialIcons name="lock" size={13} color="#FFFFFF" />
+              <Text style={styles.headerLockText}>Locked</Text>
+            </View>
+          )
+        }
+      />
 
-        <Pressable
-          onPress={() => copyText(order.invoice, 'Invoice ID')}
+      <View style={styles.curvedSheet}>
+        <KeyboardAvoidingView
+          behavior={process.env.EXPO_OS === 'ios' ? 'padding' : undefined}
           style={{ flex: 1 }}
         >
-          <Text style={styles.appBarTitle} numberOfLines={1}>
-            {order.invoice}
-          </Text>
-        </Pressable>
-
-        {canModify && !editing ? (
-          <View style={styles.barActions}>
-            <Pressable onPress={() => setEditing(true)} style={styles.navBtn} hitSlop={6}>
-              <MaterialIcons name="edit" size={20} color={GoogleTheme.onSurfaceVariant} />
-            </Pressable>
-            <Pressable onPress={handleDelete} style={styles.navBtn} hitSlop={6}>
-              <MaterialIcons name="delete-outline" size={21} color={GoogleTheme.error} />
-            </Pressable>
-          </View>
-        ) : editing ? (
-          <Pressable
-            onPress={() => {
-              hydrateForm(order);
-              setEditing(false);
-            }}
-            hitSlop={8}
+          <ScrollView
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerStyle={styles.scroll}
+            keyboardShouldPersistTaps="handled"
           >
-            <Text style={styles.cancelLink}>Cancel</Text>
-          </Pressable>
-        ) : (
-          <View style={styles.lockPill}>
-            <MaterialIcons name="lock" size={14} color={GoogleTheme.muted} />
-            <Text style={styles.lockPillText}>Locked</Text>
-          </View>
-        )}
-      </View>
+            {editing ? (
+              <View style={{ gap: 14 }}>
+                <SCard>
+                  <Text style={styles.cardTitle}>Edit Recipient</Text>
+                  <STextField label="Customer Name" value={name} onChangeText={setName} />
+                  <View style={styles.twoCol}>
+                    <STextField
+                      label="Phone (01…)"
+                      value={phone}
+                      onChangeText={setPhone}
+                      keyboardType="phone-pad"
+                      containerStyle={{ flex: 1 }}
+                    />
+                    <STextField
+                      label="Alt Phone"
+                      value={altPhone}
+                      onChangeText={setAltPhone}
+                      keyboardType="phone-pad"
+                      containerStyle={{ flex: 1 }}
+                    />
+                  </View>
+                  <STextField
+                    label="Address"
+                    value={address}
+                    onChangeText={setAddress}
+                    multiline
+                    style={{ minHeight: 70 }}
+                    containerStyle={{ marginBottom: 0 }}
+                  />
+                </SCard>
 
-      <KeyboardAvoidingView
-        behavior={process.env.EXPO_OS === 'ios' ? 'padding' : undefined}
-        style={{ flex: 1 }}
-      >
-        <ScrollView
-          contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={styles.scroll}
-          keyboardShouldPersistTaps="handled"
-        >
-          {editing ? (
-            <View>
-              <GTextField label="Customer Name" value={name} onChangeText={setName} />
-              <View style={styles.twoCol}>
-                <GTextField
-                  label="Phone (01…)"
-                  value={phone}
-                  onChangeText={setPhone}
-                  keyboardType="phone-pad"
-                  containerStyle={{ flex: 1 }}
-                />
-                <GTextField
-                  label="Alt Phone (optional)"
-                  value={altPhone}
-                  onChangeText={setAltPhone}
-                  keyboardType="phone-pad"
-                  containerStyle={{ flex: 1 }}
+                <SCard>
+                  <Text style={styles.cardTitle}>Items, COD & Delivery</Text>
+                  <ProductPicker
+                    catalog={products}
+                    mode={settings.productInputMode}
+                    selectedProducts={selectedProducts}
+                    onChangeProducts={setSelectedProducts}
+                    manualText={manualText}
+                    onChangeManualText={setManualText}
+                  />
+                  <View style={styles.twoCol}>
+                    <STextField
+                      label="COD (৳)"
+                      value={cod}
+                      onChangeText={setCod}
+                      keyboardType="numeric"
+                      containerStyle={{ flex: 1 }}
+                    />
+                    <STextField
+                      label="Invoice"
+                      value={invoice}
+                      onChangeText={setInvoice}
+                      editable={!isPlaced}
+                      containerStyle={{ flex: 1 }}
+                    />
+                  </View>
+
+                  <SSegmentedControl<'0' | '1'>
+                    value={String(deliveryType) as '0' | '1'}
+                    onChange={(v) => setDeliveryType(v === '1' ? 1 : 0)}
+                    options={[
+                      { key: '0', label: 'Home Delivery', icon: 'home' },
+                      { key: '1', label: 'Point Delivery', icon: 'store' },
+                    ]}
+                    style={{ marginBottom: 10 }}
+                  />
+
+                  <View style={styles.switchRow}>
+                    <Text style={styles.switchLbl}>Exchange parcel</Text>
+                    <Switch
+                      value={exchange}
+                      onValueChange={setExchange}
+                      trackColor={{
+                        false: SteadfastTheme.outline,
+                        true: SteadfastTheme.primaryBorder,
+                      }}
+                      thumbColor={exchange ? SteadfastTheme.primary : '#f4f3f4'}
+                    />
+                  </View>
+                </SCard>
+
+                <SButton
+                  label="Save Changes"
+                  icon="check-circle"
+                  loading={saving}
+                  onPress={handleSaveEdit}
                 />
               </View>
-              <GTextField
-                label="Address"
-                value={address}
-                onChangeText={setAddress}
-                multiline
-                style={{ minHeight: 70 }}
-              />
-              <ProductPicker
-                catalog={products}
-                mode={settings.productInputMode}
-                selectedProducts={selectedProducts}
-                onChangeProducts={setSelectedProducts}
-                manualText={manualText}
-                onChangeManualText={setManualText}
-              />
-              <View style={styles.twoCol}>
-                <GTextField
-                  label="COD (৳)"
-                  value={cod}
-                  onChangeText={setCod}
-                  keyboardType="numeric"
-                  containerStyle={{ flex: 1 }}
-                />
-                <GTextField
-                  label="Invoice"
-                  value={invoice}
-                  onChangeText={setInvoice}
-                  editable={!isPlaced}
-                  containerStyle={{ flex: 1 }}
-                />
-              </View>
-              <GTextField label="Note" value={note} onChangeText={setNote} />
-
-              <View style={styles.optionRow}>
-                <GChip
-                  label="Home Delivery"
-                  selected={deliveryType === 0}
-                  onPress={() => setDeliveryType(0)}
-                />
-                <GChip
-                  label="Point Delivery"
-                  selected={deliveryType === 1}
-                  onPress={() => setDeliveryType(1)}
-                />
-              </View>
-
-              <View style={styles.switchRow}>
-                <Text style={styles.switchLbl}>Exchange parcel</Text>
-                <Switch
-                  value={exchange}
-                  onValueChange={setExchange}
-                  trackColor={{
-                    false: GoogleTheme.outline,
-                    true: GoogleTheme.primaryContainer,
-                  }}
-                  thumbColor={exchange ? GoogleTheme.primary : '#f4f3f4'}
-                />
-              </View>
-
-              <GButton
-                label="Save Changes"
-                loading={saving}
-                onPress={handleSaveEdit}
-                style={{ marginTop: 8 }}
-              />
-            </View>
-          ) : (
-            <View>
-              {/* Hero Summary */}
-              <View style={styles.hero}>
-                <View style={styles.statusRow}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <View style={[styles.statusBadge, { backgroundColor: statusMeta.bg }]}>
-                      <View style={[styles.dot, { backgroundColor: statusMeta.color }]} />
-                      <Text style={[styles.statusText, { color: statusMeta.color }]}>
-                        {statusMeta.label}
-                      </Text>
+            ) : (
+              <View style={{ gap: 12 }}>
+                {/* Hero Parcel Card */}
+                <SCard>
+                  <View style={styles.statusRow}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', flex: 1 }}>
+                      <SStatusBadge
+                        label={statusMeta.label}
+                        color={statusMeta.color}
+                        bg={statusMeta.bg}
+                        border={statusMeta.border}
+                        showDot
+                      />
+                      {order.exchange ? (
+                        <SStatusBadge
+                          label="Exchange"
+                          color={SteadfastTheme.purple}
+                          bg={SteadfastTheme.purpleContainer}
+                          border={SteadfastTheme.purpleBorder}
+                        />
+                      ) : null}
+                      {order.delivery_type === 1 ? (
+                        <SStatusBadge
+                          label="Point Delivery"
+                          color={SteadfastTheme.teal}
+                          bg={SteadfastTheme.tealContainer}
+                          border={SteadfastTheme.tealBorder}
+                        />
+                      ) : null}
                     </View>
-                    {order.exchange ? (
+                    <View style={{ alignItems: 'flex-end' }}>
+                      <Text style={[styles.codHero, SteadfastTheme.tabularNums]} selectable>
+                        {formatBDT(order.cod_amount)}
+                      </Text>
+                      <Text style={styles.codTag}>COD</Text>
+                    </View>
+                  </View>
+
+                  <Text style={styles.customerName} selectable>
+                    {order.recipient_name}
+                  </Text>
+
+                  <Pressable
+                    onPress={() => copyText(order.recipient_phone, 'Phone')}
+                    style={styles.infoRow}
+                  >
+                    <MaterialIcons name="phone-android" size={16} color={SteadfastTheme.primaryDark} />
+                    <Text style={[styles.phoneText, SteadfastTheme.tabularNums]} selectable>
+                      {order.recipient_phone}
+                    </Text>
+                    {order.alternative_phone ? (
+                      <Text style={[styles.altPhoneText, SteadfastTheme.tabularNums]} selectable>
+                        · {order.alternative_phone}
+                      </Text>
+                    ) : null}
+                    <MaterialIcons name="content-copy" size={14} color={SteadfastTheme.muted} />
+                  </Pressable>
+
+                  <View style={styles.infoRow}>
+                    <MaterialIcons
+                      name="location-on"
+                      size={16}
+                      color={SteadfastTheme.primaryDark}
+                      style={{ marginTop: 2 }}
+                    />
+                    <Text style={styles.addressText} selectable>
+                      {order.recipient_address}
+                    </Text>
+                  </View>
+
+                  {order.service_alert?.message ? (
+                    <View style={styles.alertBox}>
+                      <MaterialIcons name="info-outline" size={16} color={SteadfastTheme.warning} />
+                      <Text style={styles.alertText}>{order.service_alert.message}</Text>
+                    </View>
+                  ) : null}
+
+                  {/* SteadFast Split Action Buttons (matching 4.webp) */}
+                  <View style={styles.quickActionBar}>
+                    <SButton
+                      label="Call"
+                      icon="call"
+                      variant="mint"
+                      compact
+                      onPress={() => Linking.openURL(`tel:${order.recipient_phone}`).catch(() => {})}
+                      style={{ flex: 1 }}
+                    />
+                    <SButton
+                      label="Copy Info"
+                      icon="content-copy"
+                      variant="mint"
+                      compact
+                      onPress={copyFullCustomer}
+                      style={{ flex: 1 }}
+                    />
+                    <SButton
+                      label={fraudLoading ? 'Checking…' : 'Risk'}
+                      icon="verified-user"
+                      variant="mintOutline"
+                      compact
+                      loading={fraudLoading}
+                      onPress={handleFraudCheck}
+                      style={{ flex: 1 }}
+                    />
+                  </View>
+
+                  {fraudResult ? (
+                    <FraudBadgeCard
+                      phone={order.recipient_phone}
+                      result={fraudResult}
+                      onDismiss={() => setFraudResult(null)}
+                    />
+                  ) : null}
+                </SCard>
+
+                {/* Items Card */}
+                {order.products.length > 0 || order.manualProductText ? (
+                  <SCard>
+                    <Text style={styles.sectionLabel}>ORDER ITEMS</Text>
+                    {order.products.map((item, idx) => (
                       <View
+                        key={`${item.productId}-${idx}`}
                         style={[
-                          styles.statusBadge,
-                          { backgroundColor: GoogleTheme.purpleContainer },
+                          styles.itemRow,
+                          idx > 0 && styles.itemRowBorder,
                         ]}
                       >
-                        <Text style={[styles.statusText, { color: GoogleTheme.purple }]}>
-                          Exchange
+                        <Text style={styles.itemName} numberOfLines={1}>
+                          {item.name}{' '}
+                          <Text style={styles.itemQty}>×{item.quantity}</Text>
+                        </Text>
+                        <Text style={[styles.itemPrice, SteadfastTheme.tabularNums]}>
+                          {formatBDT(item.price * item.quantity)}
                         </Text>
                       </View>
+                    ))}
+                    {order.manualProductText ? (
+                      <Text style={styles.manualItemText}>{order.manualProductText}</Text>
                     ) : null}
-                  </View>
-                  <Text style={[styles.codHero, GoogleTheme.tabularNums]} selectable>
-                    {formatBDT(order.cod_amount)}
-                  </Text>
-                </View>
-
-                <Text style={styles.customerName} selectable>
-                  {order.recipient_name}
-                </Text>
-
-                <Pressable
-                  onPress={() => copyText(order.recipient_phone, 'Phone')}
-                  style={styles.phoneRow}
-                >
-                  <Text style={[styles.phoneText, GoogleTheme.tabularNums]} selectable>
-                    {order.recipient_phone}
-                  </Text>
-                  {order.alternative_phone ? (
-                    <Text style={[styles.altPhoneText, GoogleTheme.tabularNums]} selectable>
-                      · {order.alternative_phone}
-                    </Text>
-                  ) : null}
-                  <MaterialIcons name="content-copy" size={14} color={GoogleTheme.muted} />
-                </Pressable>
-
-                <Text style={styles.addressText} selectable>
-                  {order.recipient_address}
-                </Text>
-
-                {order.note ? (
-                  <Text style={styles.noteText} selectable>
-                    Note: {order.note}
-                  </Text>
+                  </SCard>
                 ) : null}
 
-                {order.service_alert?.message ? (
-                  <View style={styles.alertBox}>
-                    <Text style={styles.alertText}>{order.service_alert.message}</Text>
-                  </View>
-                ) : null}
-
-                <Pressable
-                  onPress={handleFraudCheck}
-                  disabled={fraudLoading}
-                  style={styles.fraudLinkBtn}
-                >
-                  <MaterialIcons
-                    name="verified-user"
-                    size={16}
-                    color={GoogleTheme.primary}
-                  />
-                  <Text style={styles.fraudLinkText}>
-                    {fraudLoading ? 'Checking SteadFast…' : 'Check Delivery History'}
-                  </Text>
-                </Pressable>
-
-                {fraudResult ? (
-                  <FraudBadgeCard
-                    phone={order.recipient_phone}
-                    result={fraudResult}
-                    onDismiss={() => setFraudResult(null)}
-                  />
-                ) : null}
-              </View>
-
-              {/* Products Section */}
-              {order.products.length > 0 || order.manualProductText ? (
-                <View style={styles.section}>
-                  <Text style={styles.sectionLabel}>ITEMS</Text>
-                  {order.products.map((item, idx) => (
-                    <View key={`${item.productId}-${idx}`} style={styles.itemRow}>
-                      <Text style={styles.itemName} numberOfLines={1}>
-                        {item.name} ×{item.quantity}
-                      </Text>
-                      <Text style={styles.itemPrice}>
-                        {formatBDT(item.price * item.quantity)}
-                      </Text>
-                    </View>
-                  ))}
-                  {order.manualProductText ? (
-                    <Text style={styles.manualItemText}>{order.manualProductText}</Text>
-                  ) : null}
-                </View>
-              ) : null}
-
-              {/* SteadFast Section */}
-              {isPlaced ? (
-                <View style={styles.section}>
-                  <View style={styles.sectionTop}>
-                    <Text style={styles.sectionLabel}>STEADFAST COURIER</Text>
-                    <Pressable
-                      onPress={handleSyncStatus}
-                      disabled={syncingStatus}
-                      hitSlop={8}
-                    >
-                      <Text style={styles.syncLink}>
-                        {syncingStatus ? 'Syncing…' : 'Refresh status'}
-                      </Text>
-                    </Pressable>
-                  </View>
-
-                  <View style={styles.courierBox}>
-                    <Pressable
-                      onPress={() =>
-                        copyText(String(order.consignment_id || ''), 'Consignment ID')
-                      }
-                      style={styles.courierCell}
-                    >
-                      <Text style={styles.courierLbl}>Consignment ID</Text>
-                      <Text style={[styles.courierVal, GoogleTheme.tabularNums]} selectable>
-                        #{order.consignment_id ?? '—'}
-                      </Text>
-                    </Pressable>
-                    <View style={styles.courierDivider} />
-                    <Pressable
-                      onPress={() => copyText(order.tracking_code || '', 'Tracking Code')}
-                      style={styles.courierCell}
-                    >
-                      <Text style={styles.courierLbl}>Tracking Code</Text>
-                      <Text style={[styles.courierVal, GoogleTheme.tabularNums]} selectable>
-                        {order.tracking_code || '—'}
-                      </Text>
-                    </Pressable>
-                  </View>
-
-                  <View style={styles.courierLinks}>
-                    <Pressable
-                      onPress={handleLoadTimeline}
-                      disabled={loadingTimeline}
-                      style={styles.inlineLinkBtn}
-                    >
-                      <Text style={styles.syncLink}>
-                        {loadingTimeline ? 'Loading timeline…' : 'View timeline'}
-                      </Text>
-                    </Pressable>
-
-                    {order.tracking_link ? (
+                {/* SteadFast Courier Card */}
+                {isPlaced ? (
+                  <SCard>
+                    <View style={styles.sectionTop}>
+                      <Text style={styles.sectionLabel}>STEADFAST COURIER</Text>
                       <Pressable
-                        onPress={() => Linking.openURL(order.tracking_link!).catch(() => {})}
-                        style={styles.inlineLinkBtn}
+                        onPress={handleSyncStatus}
+                        disabled={syncingStatus}
+                        style={styles.refreshMiniBtn}
+                        hitSlop={8}
                       >
-                        <Text style={styles.syncLink}>Open tracking link</Text>
-                      </Pressable>
-                    ) : null}
-
-                    {isAdmin && order.delivery_status !== 'delivered' ? (
-                      <Pressable
-                        onPress={() => setReturnModalOpen(true)}
-                        style={styles.inlineLinkBtn}
-                      >
-                        <Text style={[styles.syncLink, { color: GoogleTheme.error }]}>
-                          Request return
+                        <MaterialIcons
+                          name="sync"
+                          size={14}
+                          color={SteadfastTheme.primaryDark}
+                        />
+                        <Text style={styles.syncLink}>
+                          {syncingStatus ? 'Syncing…' : 'Refresh'}
                         </Text>
                       </Pressable>
-                    ) : null}
-                  </View>
-
-                  {timeline ? (
-                    <View style={styles.timelineWrap}>
-                      {timeline.length === 0 ? (
-                        <Text style={styles.timelineEmpty}>No tracking events yet.</Text>
-                      ) : (
-                        timeline.map((ev, idx) => (
-                          <View key={idx} style={styles.timelineItem}>
-                            <View style={styles.timelineDot} />
-                            <View style={{ flex: 1 }}>
-                              <Text style={styles.timelineText}>{ev.text}</Text>
-                              <Text style={styles.timelineTime}>
-                                {new Date(ev.created_at).toLocaleString()}
-                              </Text>
-                            </View>
-                          </View>
-                        ))
-                      )}
                     </View>
-                  ) : null}
-                </View>
-              ) : isAdmin ? (
-                <View style={styles.placeWrap}>
-                  <GButton
-                    label="Place Order to SteadFast"
-                    icon="local-shipping"
-                    loading={placing}
-                    onPress={handlePlaceToSteadFast}
-                  />
-                  <Text style={styles.placeHint}>
-                    Locks editing for staff once sent to SteadFast.
-                  </Text>
-                </View>
-              ) : null}
 
-              <Text style={styles.footerMeta}>
-                Created by {order.createdByName} ·{' '}
-                {new Date(order.createdAt).toLocaleDateString()}
-                {isPlaced && !isAdmin ? ' · Placed by Admin (read-only)' : ''}
-              </Text>
-            </View>
-          )}
-        </ScrollView>
-      </KeyboardAvoidingView>
+                    <View style={styles.courierBox}>
+                      <Pressable
+                        onPress={() =>
+                          copyText(String(order.consignment_id || ''), 'Consignment ID')
+                        }
+                        style={styles.courierCell}
+                      >
+                        <Text style={styles.courierLbl}>Consignment ID</Text>
+                        <View style={styles.courierValRow}>
+                          <Text style={[styles.courierVal, SteadfastTheme.tabularNums]} selectable>
+                            #{order.consignment_id ?? '—'}
+                          </Text>
+                          <MaterialIcons name="content-copy" size={13} color={SteadfastTheme.primaryDark} />
+                        </View>
+                      </Pressable>
+                      <View style={styles.courierDivider} />
+                      <Pressable
+                        onPress={() => copyText(order.tracking_code || '', 'Tracking Code')}
+                        style={styles.courierCell}
+                      >
+                        <Text style={styles.courierLbl}>Tracking Code</Text>
+                        <View style={styles.courierValRow}>
+                          <Text style={[styles.courierVal, SteadfastTheme.tabularNums]} selectable>
+                            {order.tracking_code || '—'}
+                          </Text>
+                          <MaterialIcons name="content-copy" size={13} color={SteadfastTheme.primaryDark} />
+                        </View>
+                      </Pressable>
+                    </View>
 
-      {/* Admin Return Request Sheet */}
-      <GModalSheet
+                    <View style={styles.courierBtnGrid}>
+                      <SButton
+                        label={loadingTimeline ? 'Loading…' : 'Timeline'}
+                        icon="timeline"
+                        variant="mint"
+                        compact
+                        loading={loadingTimeline}
+                        onPress={handleLoadTimeline}
+                        style={{ flex: 1 }}
+                      />
+
+                      {order.tracking_link ? (
+                        <SButton
+                          label="Track Link"
+                          icon="open-in-new"
+                          variant="mintOutline"
+                          compact
+                          onPress={() => Linking.openURL(order.tracking_link!).catch(() => {})}
+                          style={{ flex: 1 }}
+                        />
+                      ) : null}
+                    </View>
+
+                    {isAdmin && order.delivery_status !== 'delivered' ? (
+                      <SButton
+                        label="Request Parcel Return"
+                        icon="assignment-return"
+                        variant="dangerSoft"
+                        compact
+                        onPress={() => setReturnModalOpen(true)}
+                        style={{ marginTop: 8 }}
+                      />
+                    ) : null}
+
+                    {timeline ? (
+                      <View style={styles.timelineWrap}>
+                        {timeline.length === 0 ? (
+                          <Text style={styles.timelineEmpty}>No tracking events yet.</Text>
+                        ) : (
+                          timeline.map((ev, idx) => (
+                            <View key={idx} style={styles.timelineItem}>
+                              <View style={styles.timelineRailWrap}>
+                                <View
+                                  style={[
+                                    styles.timelineDot,
+                                    idx === 0 && styles.timelineDotFirst,
+                                  ]}
+                                />
+                                {idx < timeline.length - 1 ? (
+                                  <View style={styles.timelineLine} />
+                                ) : null}
+                              </View>
+                              <View style={{ flex: 1, paddingBottom: 12 }}>
+                                <Text style={styles.timelineText}>{ev.text}</Text>
+                                <Text style={styles.timelineTime}>
+                                  {new Date(ev.created_at).toLocaleString()}
+                                </Text>
+                              </View>
+                            </View>
+                          ))
+                        )}
+                      </View>
+                    ) : null}
+                  </SCard>
+                ) : isAdmin ? (
+                  <SCard tonal>
+                    <SButton
+                      label="Send Order to SteadFast"
+                      icon="local-shipping"
+                      loading={placing}
+                      onPress={handlePlaceToSteadFast}
+                    />
+                    <Text style={styles.placeHint}>
+                      Books parcel on SteadFast & locks staff editing automatically.
+                    </Text>
+                  </SCard>
+                ) : null}
+
+                <Text style={styles.footerMeta}>
+                  Created by {order.createdByName} ·{' '}
+                  {new Date(order.createdAt).toLocaleDateString()}
+                  {isPlaced && !isAdmin ? ' · Placed by Admin (read-only)' : ''}
+                </Text>
+              </View>
+            )}
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </View>
+
+      <SModalSheet
         visible={returnModalOpen}
         title="Request Parcel Return"
-        subtitle={`Consignment #${order.consignment_id} · ${order.invoice}`}
+        subtitle={`CN#${order.consignment_id} · ${order.invoice}`}
         onClose={() => setReturnModalOpen(false)}
       >
-        <GTextField
+        <STextField
           label="Reason (optional)"
           placeholder="e.g., Customer changed their mind"
           value={returnReason}
@@ -699,312 +787,348 @@ export default function OrderDetailScreen() {
           multiline
           style={{ minHeight: 80 }}
         />
-        <GButton
+        <SButton
           label="Submit Return Request"
           variant="danger"
+          icon="assignment-return"
           loading={submittingReturn}
           onPress={handleRequestReturn}
         />
-      </GModalSheet>
-    </SafeAreaView>
+      </SModalSheet>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: {
+  root: {
     flex: 1,
-    backgroundColor: GoogleTheme.background,
+    backgroundColor: SteadfastTheme.primary,
+  },
+  curvedSheet: {
+    flex: 1,
+    backgroundColor: SteadfastTheme.canvas,
+    borderTopLeftRadius: SteadfastTheme.radius.xl,
+    borderTopRightRadius: SteadfastTheme.radius.xl,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
   },
   center: {
-    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    padding: 24,
   },
   notFound: {
     fontSize: 16,
-    fontWeight: '600',
-    color: GoogleTheme.onSurface,
+    fontWeight: '700',
+    color: SteadfastTheme.onSurface,
   },
-  appBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: GoogleTheme.divider,
-    gap: 8,
-  },
-  navBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+  headerBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    backgroundColor: 'rgba(255,255,255,0.18)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  appBarTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: GoogleTheme.onSurface,
+  headerBtnDanger: {
+    backgroundColor: 'rgba(220, 38, 38, 0.35)',
   },
-  barActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  headerCancelPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: SteadfastTheme.radius.pill,
+    backgroundColor: 'rgba(255,255,255,0.2)',
   },
-  cancelLink: {
-    fontSize: 14.5,
-    fontWeight: '600',
-    color: GoogleTheme.primary,
-    paddingHorizontal: 8,
+  headerCancelText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
-  lockPill: {
+  headerLockPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    backgroundColor: GoogleTheme.surfaceVariant,
+    paddingVertical: 6,
+    borderRadius: SteadfastTheme.radius.pill,
+    backgroundColor: 'rgba(255,255,255,0.18)',
   },
-  lockPillText: {
+  headerLockText: {
     fontSize: 12,
-    fontWeight: '600',
-    color: GoogleTheme.muted,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   scroll: {
-    padding: 20,
-    paddingBottom: 40,
+    padding: SteadfastTheme.space.lg,
+    paddingBottom: 42,
   },
-  hero: {
-    paddingBottom: 20,
-    borderBottomWidth: 1,
-    borderBottomColor: GoogleTheme.divider,
+  cardTitle: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: SteadfastTheme.onSurface,
+    marginBottom: 12,
   },
   statusRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
-    marginBottom: 14,
-  },
-  statusBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 11,
-    paddingVertical: 5,
-    borderRadius: 999,
-  },
-  dot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-  },
-  statusText: {
-    fontSize: 12.5,
-    fontWeight: '600',
+    gap: 10,
+    marginBottom: 12,
   },
   codHero: {
-    fontSize: 22,
+    fontSize: 23,
+    fontWeight: '800',
+    color: SteadfastTheme.onSurface,
+    letterSpacing: -0.5,
+  },
+  codTag: {
+    fontSize: 10.5,
     fontWeight: '700',
-    color: GoogleTheme.onSurface,
+    color: SteadfastTheme.muted,
+    letterSpacing: 0.5,
   },
   customerName: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: GoogleTheme.onSurface,
-    letterSpacing: -0.3,
+    fontSize: 19,
+    fontWeight: '800',
+    color: SteadfastTheme.onSurface,
+    letterSpacing: -0.2,
+    marginBottom: 8,
   },
-  phoneRow: {
+  infoRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 6,
+    alignItems: 'flex-start',
+    gap: 8,
+    marginBottom: 7,
   },
   phoneText: {
-    fontSize: 15.5,
+    fontSize: 14.5,
     fontWeight: '600',
-    color: GoogleTheme.primary,
+    color: SteadfastTheme.onSurface,
   },
   altPhoneText: {
     fontSize: 14,
-    color: GoogleTheme.onSurfaceVariant,
+    color: SteadfastTheme.onSurfaceVariant,
   },
   addressText: {
-    fontSize: 15,
-    color: GoogleTheme.onSurfaceVariant,
-    lineHeight: 22,
-    marginTop: 10,
-  },
-  noteText: {
+    flex: 1,
     fontSize: 14,
-    color: GoogleTheme.muted,
-    marginTop: 8,
+    color: SteadfastTheme.onSurfaceVariant,
+    lineHeight: 20,
+  },
+  noteBox: {
+    marginTop: 6,
+    backgroundColor: SteadfastTheme.noteBg,
+    borderRadius: SteadfastTheme.radius.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  noteTitle: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: SteadfastTheme.noteLabel,
+    letterSpacing: 0.5,
+  },
+  noteBody: {
+    fontSize: 13.5,
+    color: SteadfastTheme.onSurface,
+    marginTop: 2,
+    lineHeight: 19,
   },
   alertBox: {
-    backgroundColor: GoogleTheme.warningContainer,
-    borderRadius: 12,
-    padding: 12,
-    marginTop: 12,
-  },
-  alertText: {
-    fontSize: 13,
-    color: GoogleTheme.onWarningContainer,
-    lineHeight: 18,
-  },
-  fraudLinkBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginTop: 14,
-    alignSelf: 'flex-start',
+    gap: 8,
+    marginTop: 8,
+    backgroundColor: SteadfastTheme.warningContainer,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.warningBorder,
+    borderRadius: SteadfastTheme.radius.sm,
+    padding: 10,
   },
-  fraudLinkText: {
-    fontSize: 13.5,
+  alertText: {
+    flex: 1,
+    fontSize: 12.5,
+    color: SteadfastTheme.onWarningContainer,
     fontWeight: '600',
-    color: GoogleTheme.primary,
   },
-  section: {
-    paddingVertical: 18,
-    borderBottomWidth: 1,
-    borderBottomColor: GoogleTheme.divider,
+  quickActionBar: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: SteadfastTheme.divider,
+  },
+  sectionLabel: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: SteadfastTheme.muted,
+    letterSpacing: 0.7,
+    marginBottom: 10,
   },
   sectionTop: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 8,
+    marginBottom: 10,
   },
-  sectionLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: GoogleTheme.muted,
-    letterSpacing: 0.6,
-    marginBottom: 8,
+  refreshMiniBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: SteadfastTheme.primaryContainer,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: SteadfastTheme.radius.pill,
   },
   syncLink: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: GoogleTheme.primary,
+    fontSize: 12,
+    fontWeight: '700',
+    color: SteadfastTheme.primaryDark,
   },
   itemRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 6,
+    paddingVertical: 8,
+    gap: 12,
+  },
+  itemRowBorder: {
+    borderTopWidth: 1,
+    borderTopColor: SteadfastTheme.divider,
   },
   itemName: {
     flex: 1,
-    fontSize: 15,
-    color: GoogleTheme.onSurface,
+    fontSize: 14,
+    fontWeight: '600',
+    color: SteadfastTheme.onSurface,
+  },
+  itemQty: {
+    color: SteadfastTheme.primaryDark,
+    fontWeight: '700',
   },
   itemPrice: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: GoogleTheme.onSurface,
+    fontSize: 14,
+    fontWeight: '700',
+    color: SteadfastTheme.onSurface,
   },
   manualItemText: {
-    fontSize: 14.5,
-    color: GoogleTheme.onSurfaceVariant,
-    marginTop: 4,
+    fontSize: 13.5,
+    color: SteadfastTheme.onSurfaceVariant,
+    marginTop: 6,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: SteadfastTheme.divider,
   },
   courierBox: {
     flexDirection: 'row',
-    backgroundColor: GoogleTheme.canvas,
-    borderRadius: GoogleTheme.radius.md,
+    backgroundColor: SteadfastTheme.primaryContainerSoft,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.primaryBorder,
+    borderRadius: SteadfastTheme.radius.md,
     borderCurve: 'continuous',
-    padding: GoogleTheme.space.md,
+    padding: 12,
+    marginBottom: 10,
   },
   courierCell: {
     flex: 1,
   },
   courierDivider: {
     width: 1,
-    backgroundColor: GoogleTheme.outlineVariant,
-    marginHorizontal: 14,
+    backgroundColor: SteadfastTheme.primaryBorder,
+    marginHorizontal: 12,
   },
   courierLbl: {
-    fontSize: 12,
-    color: GoogleTheme.muted,
-    marginBottom: 3,
+    fontSize: 11,
+    fontWeight: '600',
+    color: SteadfastTheme.onSurfaceVariant,
+  },
+  courierValRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 3,
   },
   courierVal: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: GoogleTheme.onSurface,
+    fontSize: 14.5,
+    fontWeight: '800',
+    color: SteadfastTheme.primaryDeep,
   },
-  courierLinks: {
+  courierBtnGrid: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 18,
-    marginTop: 14,
-  },
-  inlineLinkBtn: {
-    paddingVertical: 2,
+    gap: 8,
   },
   timelineWrap: {
     marginTop: 14,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: GoogleTheme.divider,
-    gap: 12,
+    borderTopColor: SteadfastTheme.divider,
   },
   timelineEmpty: {
-    fontSize: 13.5,
-    color: GoogleTheme.muted,
+    fontSize: 13,
+    color: SteadfastTheme.muted,
   },
   timelineItem: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
     gap: 10,
   },
+  timelineRailWrap: {
+    alignItems: 'center',
+    width: 14,
+  },
   timelineDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: GoogleTheme.primary,
-    marginTop: 6,
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    backgroundColor: SteadfastTheme.primaryBorder,
+    marginTop: 4,
+  },
+  timelineDotFirst: {
+    backgroundColor: SteadfastTheme.primary,
+  },
+  timelineLine: {
+    width: 2,
+    flex: 1,
+    backgroundColor: SteadfastTheme.divider,
+    marginTop: 3,
   },
   timelineText: {
-    fontSize: 14,
-    color: GoogleTheme.onSurface,
-    lineHeight: 20,
+    fontSize: 13.5,
+    fontWeight: '500',
+    color: SteadfastTheme.onSurface,
+    lineHeight: 19,
   },
   timelineTime: {
-    fontSize: 12,
-    color: GoogleTheme.muted,
+    fontSize: 11.5,
+    color: SteadfastTheme.muted,
     marginTop: 2,
   },
-  placeWrap: {
-    marginTop: 22,
-  },
   placeHint: {
-    fontSize: 12.5,
-    color: GoogleTheme.muted,
+    fontSize: 12,
+    color: SteadfastTheme.onPrimaryContainer,
     textAlign: 'center',
     marginTop: 8,
+    fontWeight: '500',
   },
   footerMeta: {
-    fontSize: 12.5,
-    color: GoogleTheme.muted,
-    marginTop: 24,
+    fontSize: 12,
+    color: SteadfastTheme.muted,
     textAlign: 'center',
+    marginTop: 6,
   },
   twoCol: {
     flexDirection: 'row',
     gap: 10,
   },
-  optionRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 10,
-  },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 8,
+    paddingTop: 6,
   },
   switchLbl: {
     fontSize: 14.5,
-    fontWeight: '500',
-    color: GoogleTheme.onSurface,
+    fontWeight: '600',
+    color: SteadfastTheme.onSurface,
   },
 });

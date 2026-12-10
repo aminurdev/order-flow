@@ -13,7 +13,8 @@ import Animated, {
   FadeOutDown,
   ReduceMotion,
 } from 'react-native-reanimated';
-import { GoogleTheme } from '@/constants/google-theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { EASE_OUT, SteadfastTheme } from '@/constants/steadfast-theme';
 import { api, setApiAuthToken } from '@/services/api';
 import { tokenStorage } from '@/services/token-storage';
 import {
@@ -23,6 +24,14 @@ import {
   Product,
   User,
 } from '@/types/models';
+
+// Module-scope layout animation builders (expo-animation RECIPES)
+const TOAST_ENTER = FadeInDown.duration(220)
+  .easing(EASE_OUT)
+  .reduceMotion(ReduceMotion.System);
+const TOAST_EXIT = FadeOutDown.duration(170)
+  .easing(EASE_OUT)
+  .reduceMotion(ReduceMotion.System);
 
 interface ToastState {
   id: number;
@@ -79,6 +88,7 @@ const DEFAULT_CLIENT_SETTINGS: AppSettings = {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
+  const insets = useSafeAreaInsets();
   const [user, setUser] = useState<User | null>(null);
   const [isBooting, setIsBooting] = useState(true);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_CLIENT_SETTINGS);
@@ -106,7 +116,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setToast({ id: Date.now(), message, type });
       toastTimer.current = setTimeout(() => {
         setToast(null);
-      }, 3000);
+      }, 2800);
     },
     []
   );
@@ -177,7 +187,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await Promise.all([refreshOrders(), refreshProducts(), refreshSettings(), refreshHealth()]);
   }, [refreshOrders, refreshProducts, refreshSettings, refreshHealth]);
 
-  // Gate initial UI on persisted token hydration (expo-data-fetching)
   useEffect(() => {
     let active = true;
     (async () => {
@@ -298,15 +307,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     >
       {children}
       {toast ? (
-        <View pointerEvents="none" style={styles.toastWrap}>
+        <View
+          pointerEvents="none"
+          style={[styles.toastWrap, { bottom: Math.max(insets.bottom, 16) + 74 }]}
+        >
           <Animated.View
             key={toast.id}
-            entering={FadeInDown.duration(GoogleTheme.motion.fast).reduceMotion(
-              ReduceMotion.System
-            )}
-            exiting={FadeOutDown.duration(GoogleTheme.motion.fast).reduceMotion(
-              ReduceMotion.System
-            )}
+            entering={TOAST_ENTER}
+            exiting={TOAST_EXIT}
             style={[
               styles.toastPill,
               toast.type === 'error' && styles.toastError,
@@ -345,33 +353,32 @@ export function useApp() {
 const styles = StyleSheet.create({
   toastWrap: {
     position: 'absolute',
-    bottom: 88,
-    left: GoogleTheme.space.lg,
-    right: GoogleTheme.space.lg,
+    left: SteadfastTheme.space.lg,
+    right: SteadfastTheme.space.lg,
     alignItems: 'center',
     zIndex: 9999,
   },
   toastPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: GoogleTheme.space.sm,
-    backgroundColor: GoogleTheme.onSurface,
-    paddingHorizontal: GoogleTheme.space.lg,
-    paddingVertical: GoogleTheme.space.md,
-    borderRadius: GoogleTheme.radius.md,
+    gap: SteadfastTheme.space.sm,
+    backgroundColor: SteadfastTheme.primaryDeep,
+    paddingHorizontal: SteadfastTheme.space.lg,
+    paddingVertical: 12,
+    borderRadius: SteadfastTheme.radius.md,
     borderCurve: 'continuous',
     maxWidth: 440,
-    boxShadow: GoogleTheme.shadows.toast,
+    boxShadow: SteadfastTheme.shadows.toast,
   },
   toastSuccess: {
-    backgroundColor: GoogleTheme.success,
+    backgroundColor: SteadfastTheme.primaryDark,
   },
   toastError: {
-    backgroundColor: GoogleTheme.error,
+    backgroundColor: SteadfastTheme.error,
   },
   toastText: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '600',
     flexShrink: 1,
   },
