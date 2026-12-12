@@ -27,7 +27,7 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "output": "server",
+      "output": "static",
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
@@ -41,7 +41,8 @@
         }
       ],
       "expo-secure-store",
-      "./plugins/withAndroidCleartextTraffic.js"
+      "./plugins/withAndroidCleartextTraffic.js",
+      "expo-sqlite"
     ],
     "experiments": {
       "typedRoutes": true,

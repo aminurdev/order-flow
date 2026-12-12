@@ -36,6 +36,7 @@ import {
 } from '@/constants/steadfast-theme';
 import { useApp } from '@/context/AppContext';
 import { api } from '@/services/api';
+import { localDb } from '@/services/local-db';
 import {
   FraudCheckResult,
   Order,
@@ -46,10 +47,20 @@ import { toEnglishDigits } from '@/utils/order-parser';
 
 export default function OrderDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { isAdmin, products, settings, refreshOrders, showToast } = useApp();
+  const {
+    isAdmin,
+    orders,
+    products,
+    settings,
+    updateOrderLocal,
+    deleteOrderLocal,
+    upsertOrdersCache,
+    showToast,
+  } = useApp();
 
-  const [order, setOrder] = useState<Order | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cachedOrder = orders.find((o) => o._id === String(id)) || null;
+  const [order, setOrder] = useState<Order | null>(cachedOrder);
+  const [loading, setLoading] = useState(!cachedOrder);
   const [editing, setEditing] = useState(false);
 
   const [name, setName] = useState('');
@@ -93,21 +104,44 @@ export default function OrderDetailScreen() {
 
   const loadOrder = useCallback(async () => {
     if (!id) return;
+    const targetId = String(id);
+
+    // 1. Instant hit from in-memory / local SQLite cache (0ms latency)
+    const fromMem = orders.find((o) => o._id === targetId);
+    if (fromMem) {
+      setOrder(fromMem);
+      hydrateForm(fromMem);
+      setLoading(false);
+      return;
+    }
+
+    const fromDisk = await localDb.getOrderById(targetId).catch(() => null);
+    if (fromDisk) {
+      setOrder(fromDisk);
+      hydrateForm(fromDisk);
+      setLoading(false);
+      return;
+    }
+
+    // 2. Fallback to remote API only if not in local cache
     setLoading(true);
     try {
-      const data = await api.getOrder(String(id));
+      const data = await api.getOrder(targetId);
       setOrder(data);
       hydrateForm(data);
+      await upsertOrdersCache([data]);
     } catch (err: any) {
       showToast(err?.message || 'Could not load order', 'error');
     } finally {
       setLoading(false);
     }
-  }, [id, showToast]);
+  }, [id, orders, upsertOrdersCache, showToast]);
 
   useEffect(() => {
-    loadOrder();
-  }, [loadOrder]);
+    if (!editing) {
+      loadOrder();
+    }
+  }, [loadOrder, editing]);
 
   if (loading) {
     return (
@@ -214,7 +248,7 @@ export default function OrderDetailScreen() {
 
     setSaving(true);
     try {
-      const updated = await api.updateOrder({
+      const updated = await updateOrderLocal({
         id: order._id,
         invoice: invoice.trim(),
         recipient_name: name.trim(),
@@ -228,12 +262,13 @@ export default function OrderDetailScreen() {
         manualProductText: manualText.trim(),
         note: note.trim(),
       });
-      setOrder(updated);
-      hydrateForm(updated);
+      if (updated) {
+        setOrder(updated);
+        hydrateForm(updated);
+      }
       setEditing(false);
       triggerHaptic('success');
       showToast('Order updated', 'success');
-      await refreshOrders();
     } catch (err: any) {
       showToast(err?.message || 'Update failed', 'error');
     } finally {
@@ -245,10 +280,9 @@ export default function OrderDetailScreen() {
     if (!canModify) return;
     const execute = async () => {
       try {
-        await api.deleteOrder(order._id);
+        await deleteOrderLocal(order._id);
         triggerHaptic('medium');
         showToast('Order deleted', 'info');
-        await refreshOrders();
         router.back();
       } catch (err: any) {
         showToast(err?.message || 'Delete failed', 'error');
@@ -277,12 +311,12 @@ export default function OrderDetailScreen() {
         setOrder(res.data);
         hydrateForm(res.data);
         setEditing(false);
+        await upsertOrdersCache([res.data]);
         triggerHaptic('success');
         showToast(
           `Placed · ${res.data.tracking_code || `CN#${res.data.consignment_id}`}`,
           'success'
         );
-        await refreshOrders();
       } catch (err: any) {
         showToast(err?.message || 'SteadFast placement failed', 'error');
       } finally {
@@ -319,10 +353,12 @@ export default function OrderDetailScreen() {
         value: String(order.consignment_id || order.tracking_code),
         orderId: order._id,
       });
-      if (res.order) setOrder(res.order);
+      if (res.order) {
+        setOrder(res.order);
+        await upsertOrdersCache([res.order]);
+      }
       triggerHaptic('success');
       showToast(`Status: ${getDeliveryStatusMeta(res.delivery_status).label}`, 'success');
-      await refreshOrders();
     } catch (err: any) {
       showToast(err?.message || 'Status refresh failed', 'error');
     } finally {

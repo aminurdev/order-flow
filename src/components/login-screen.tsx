@@ -173,20 +173,20 @@ export function LoginScreen() {
 
       <SModalSheet
         visible={serverModalOpen}
-        title="API Server URL"
-        subtitle="Point this app to your deployed EAS Hosting URL or local LAN server"
+        title="Backend API Server URL"
+        subtitle="Point this app to your deployed Node.js serverless backend"
         onClose={() => setServerModalOpen(false)}
       >
         <STextField
           label="Server Base URL"
-          placeholder="https://your-app.expo.app or http://192.168.1.10:8081"
+          placeholder="https://orderflow-api.vercel.app"
           leftIcon="language"
           value={serverUrlInput}
           onChangeText={setServerUrlInput}
           autoCapitalize="none"
           autoCorrect={false}
           keyboardType="url"
-          helper="Leave blank and tap Reset to use the build default."
+          helper="Leave blank and tap Reset to use EXPO_PUBLIC_API_URL."
         />
         <SButton
           label="Save Server URL"

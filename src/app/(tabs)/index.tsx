@@ -411,6 +411,8 @@ export default function OrdersScreen() {
     loadingBalance,
     refreshBalance,
     refreshOrders,
+    upsertOrdersCache,
+    syncNow,
     showToast,
   } = useApp();
 
@@ -563,12 +565,12 @@ export default function OrdersScreen() {
         setBusyOrderId(order._id);
         try {
           const res = await api.steadfastPlaceOrder(order._id);
+          await upsertOrdersCache([res.data]);
           triggerHaptic('success');
           showToast(
             `Placed · ${res.data.tracking_code || `CN#${res.data.consignment_id}`}`,
             'success'
           );
-          await refreshOrders();
         } catch (err: any) {
           triggerHaptic('error');
           showToast(err?.message || 'SteadFast placement failed', 'error');
@@ -596,7 +598,7 @@ export default function OrdersScreen() {
         ]
       );
     },
-    [isAdmin, refreshOrders, showToast]
+    [isAdmin, upsertOrdersCache, showToast]
   );
 
   const handleQuickSync = useCallback(
@@ -609,16 +611,18 @@ export default function OrdersScreen() {
           value: String(order.consignment_id || order.tracking_code),
           orderId: order._id,
         });
+        if (res.order) {
+          await upsertOrdersCache([res.order]);
+        }
         triggerHaptic('success');
         showToast(`Status: ${getDeliveryStatusMeta(res.delivery_status).label}`, 'success');
-        await refreshOrders();
       } catch (err: any) {
         showToast(err?.message || 'Could not refresh status', 'error');
       } finally {
         setBusyOrderId(null);
       }
     },
-    [refreshOrders, showToast]
+    [upsertOrdersCache, showToast]
   );
 
   const handleSyncAll = async () => {
@@ -627,9 +631,13 @@ export default function OrdersScreen() {
     setSyncingAll(true);
     try {
       const res = await api.steadfastSyncAllStatuses();
+      if (res.updatedOrders?.length) {
+        await upsertOrdersCache(res.updatedOrders);
+      } else {
+        void syncNow({ silent: true });
+      }
       triggerHaptic('success');
       showToast(res.message, 'success');
-      await refreshOrders();
     } catch (err: any) {
       showToast(err?.message || 'Sync failed', 'error');
     } finally {
@@ -661,11 +669,15 @@ export default function OrdersScreen() {
       setPlacingBulk(true);
       try {
         const res = await api.steadfastBulkPlace(selectedIds);
+        if (res.updatedOrders?.length) {
+          await upsertOrdersCache(res.updatedOrders);
+        } else {
+          void syncNow({ silent: true });
+        }
         triggerHaptic('success');
         setBulkResults({ message: res.message, details: res.details });
         setSelectedIds([]);
         setBulkMode(false);
-        await refreshOrders();
       } catch (err: any) {
         showToast(err?.message || 'Bulk order placement failed', 'error');
       } finally {
@@ -1102,8 +1114,9 @@ export default function OrdersScreen() {
                 onQuickSync={handleQuickSync}
               />
             )}
+            removeClippedSubviews
             initialNumToRender={10}
-            maxToRenderPerBatch={10}
+            maxToRenderPerBatch={8}
             windowSize={7}
             contentContainerStyle={styles.listContent}
             refreshControl={

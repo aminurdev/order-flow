@@ -31,9 +31,16 @@ import { api } from '@/services/api';
 import { User, UserRole } from '@/types/models';
 
 export default function TeamUsersScreen() {
-  const { user, isAdmin, showToast } = useApp();
-  const [users, setUsers] = useState<User[]>([]);
-  const [loading, setLoading] = useState(true);
+  const {
+    user,
+    isAdmin,
+    users,
+    refreshUsers,
+    upsertUserCache,
+    deleteUserCache,
+    showToast,
+  } = useApp();
+  const [loading, setLoading] = useState(false);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<User | null>(null);
@@ -49,18 +56,18 @@ export default function TeamUsersScreen() {
     if (!isAdmin) return;
     setLoading(true);
     try {
-      const list = await api.listUsers();
-      setUsers(list);
-    } catch (err: any) {
-      showToast(err?.message || 'Could not load users', 'error');
+      await refreshUsers();
     } finally {
       setLoading(false);
     }
-  }, [isAdmin, showToast]);
+  }, [isAdmin, refreshUsers]);
 
   useEffect(() => {
-    loadUsers();
-  }, [loadUsers]);
+    // Silent background refresh while cached users render immediately
+    if (isAdmin) {
+      void refreshUsers();
+    }
+  }, [isAdmin, refreshUsers]);
 
   const openCreate = () => {
     triggerHaptic('light');
@@ -99,7 +106,7 @@ export default function TeamUsersScreen() {
     setSaving(true);
     try {
       if (editing) {
-        await api.updateUser({
+        const updated = await api.updateUser({
           id: editing._id,
           name: name.trim(),
           phone: phone.trim(),
@@ -107,20 +114,21 @@ export default function TeamUsersScreen() {
           active,
           password: password.trim() || undefined,
         });
+        await upsertUserCache(updated);
         showToast('User updated', 'success');
       } else {
-        await api.createUser({
+        const created = await api.createUser({
           name: name.trim(),
           email: email.trim(),
           phone: phone.trim(),
           password: password.trim(),
           role,
         });
+        await upsertUserCache(created);
         showToast('User created', 'success');
       }
       triggerHaptic('success');
       setModalOpen(false);
-      await loadUsers();
     } catch (err: any) {
       showToast(err?.message || 'Could not save user', 'error');
     } finally {
@@ -134,9 +142,9 @@ export default function TeamUsersScreen() {
     const run = async () => {
       try {
         await api.deleteUser(target._id);
+        await deleteUserCache(target._id);
         setModalOpen(false);
         showToast('User removed', 'info');
-        await loadUsers();
       } catch (err: any) {
         showToast(err?.message || 'Delete failed', 'error');
       }

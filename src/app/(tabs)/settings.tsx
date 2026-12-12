@@ -48,6 +48,10 @@ export default function SettingsScreen() {
     orders,
     products,
     apiBaseUrl,
+    isSyncing,
+    pendingSyncCount,
+    lastSyncedAt,
+    syncNow,
     updateSettings,
     refreshHealth,
     logout,
@@ -158,8 +162,8 @@ export default function SettingsScreen() {
   const handleRefreshDb = async () => {
     setRefreshingDb(true);
     try {
-      await refreshHealth();
-      showToast('Database stats refreshed', 'info');
+      await Promise.all([syncNow({ silent: false }), refreshHealth()]);
+      showToast('Synced with production database', 'success');
     } finally {
       setRefreshingDb(false);
     }
@@ -287,29 +291,39 @@ export default function SettingsScreen() {
                     ? SteadfastTheme.successContainer
                     : SteadfastTheme.warningContainer
                 }
-                title="Database Storage"
+                title="Database & Sync"
                 subtitle={
-                  health?.mode === 'mongodb'
-                    ? `MongoDB (${health.dbName})`
-                    : 'Local JSON mode · Tap for stats & info'
+                  pendingSyncCount > 0
+                    ? `${pendingSyncCount} change(s) queued to sync`
+                    : isSyncing
+                    ? 'Syncing local cache with cloud…'
+                    : lastSyncedAt
+                    ? `SQLite cache synced · ${new Date(lastSyncedAt).toLocaleTimeString()}`
+                    : 'Local SQLite cache + Production MongoDB'
                 }
                 rightSlot={
                   <SStatusBadge
-                    label={health?.mode === 'mongodb' ? 'Cloud' : 'Local'}
+                    label={
+                      pendingSyncCount > 0
+                        ? `${pendingSyncCount} Pending`
+                        : isSyncing
+                        ? 'Syncing'
+                        : 'Synced'
+                    }
                     color={
-                      health?.mode === 'mongodb'
-                        ? SteadfastTheme.success
-                        : SteadfastTheme.warning
+                      pendingSyncCount > 0
+                        ? SteadfastTheme.warning
+                        : SteadfastTheme.success
                     }
                     bg={
-                      health?.mode === 'mongodb'
-                        ? SteadfastTheme.successContainer
-                        : SteadfastTheme.warningContainer
+                      pendingSyncCount > 0
+                        ? SteadfastTheme.warningContainer
+                        : SteadfastTheme.successContainer
                     }
                     border={
-                      health?.mode === 'mongodb'
-                        ? SteadfastTheme.successBorder
-                        : SteadfastTheme.warningBorder
+                      pendingSyncCount > 0
+                        ? SteadfastTheme.warningBorder
+                        : SteadfastTheme.successBorder
                     }
                   />
                 }
@@ -595,7 +609,21 @@ export default function SettingsScreen() {
           <View style={styles.dbInfoRow}>
             <Text style={styles.dbInfoKey}>Storage Engine</Text>
             <Text style={styles.dbInfoVal}>
-              {health?.mode === 'mongodb' ? 'MongoDB' : 'Local JSON File'}
+              SQLite Local Cache ↔ MongoDB
+            </Text>
+          </View>
+          <View style={styles.dbInfoDivider} />
+          <View style={styles.dbInfoRow}>
+            <Text style={styles.dbInfoKey}>Pending Sync Queue</Text>
+            <Text style={[styles.dbInfoVal, SteadfastTheme.tabularNums]}>
+              {pendingSyncCount === 0 ? 'All synced' : `${pendingSyncCount} pending`}
+            </Text>
+          </View>
+          <View style={styles.dbInfoDivider} />
+          <View style={styles.dbInfoRow}>
+            <Text style={styles.dbInfoKey}>Last Synced</Text>
+            <Text style={[styles.dbInfoVal, SteadfastTheme.tabularNums]}>
+              {lastSyncedAt ? new Date(lastSyncedAt).toLocaleTimeString() : 'Not yet'}
             </Text>
           </View>
           <View style={styles.dbInfoDivider} />
@@ -622,11 +650,11 @@ export default function SettingsScreen() {
         </View>
 
         <SButton
-          label="Refresh Stats"
-          icon="refresh"
+          label={refreshingDb || isSyncing ? 'Syncing…' : 'Sync Now'}
+          icon="sync"
           variant="mint"
           compact
-          loading={refreshingDb}
+          loading={refreshingDb || isSyncing}
           onPress={handleRefreshDb}
           style={{ marginTop: 14 }}
         />

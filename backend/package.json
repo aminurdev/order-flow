@@ -1,0 +1,24 @@
+{
+  "name": "orderflow-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "External Node.js Serverless API backend for OrderFlow (Vercel / Serverless / Standalone Node)",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "tsx watch src/local.ts",
+    "start": "node dist/src/local.js",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "mongodb": "^7.10.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}

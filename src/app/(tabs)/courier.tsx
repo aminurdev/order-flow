@@ -45,7 +45,8 @@ export default function SteadFastScreen() {
     steadfastBalance,
     loadingBalance,
     refreshBalance,
-    refreshOrders,
+    upsertOrdersCache,
+    syncNow,
     showToast,
   } = useApp();
 
@@ -173,9 +174,13 @@ export default function SteadFastScreen() {
     setSyncingAll(true);
     try {
       const res = await api.steadfastSyncAllStatuses();
+      if (res.updatedOrders?.length) {
+        await upsertOrdersCache(res.updatedOrders);
+      } else {
+        void syncNow({ silent: true });
+      }
       triggerHaptic('success');
       showToast(res.message, 'success');
-      await refreshOrders();
     } catch (err: any) {
       showToast(err?.message || 'Sync failed', 'error');
     } finally {

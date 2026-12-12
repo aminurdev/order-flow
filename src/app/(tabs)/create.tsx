@@ -38,7 +38,7 @@ import {
 } from '@/utils/order-parser';
 
 export default function CreateOrderScreen() {
-  const { settings, products, refreshOrders, showToast } = useApp();
+  const { settings, products, createOrdersLocal, showToast } = useApp();
 
   const [mode, setMode] = useState<OrderInputMode>(settings.defaultOrderInputMode);
 
@@ -170,10 +170,10 @@ export default function CreateOrderScreen() {
         };
       });
 
-      const res = await api.createOrders(payload);
+      const created = await createOrdersLocal(payload);
       triggerHaptic('success');
       showToast(
-        res.count === 1 ? 'Order saved' : `${res.count} orders saved`,
+        created.length === 1 ? 'Order saved' : `${created.length} orders saved`,
         'success'
       );
       setRawText('');
@@ -181,7 +181,6 @@ export default function CreateOrderScreen() {
       setPasteManualText('');
       setShowPasteProducts(false);
       setFraudResult(null);
-      await refreshOrders();
       router.push('/(tabs)');
     } catch (err: any) {
       showToast(err?.message || 'Could not save order', 'error');
@@ -216,7 +215,7 @@ export default function CreateOrderScreen() {
 
     setSubmitting(true);
     try {
-      await api.createOrders([
+      await createOrdersLocal([
         {
           invoice: invoice.trim() || undefined,
           recipient_name: recipientName.trim(),
@@ -240,7 +239,6 @@ export default function CreateOrderScreen() {
       setFormManualText('');
       setFraudResult(null);
       setInvoice(generateInvoiceId(settings.invoicePrefix || 'ORD'));
-      await refreshOrders();
       router.push('/(tabs)');
     } catch (err: any) {
       showToast(err?.message || 'Could not save order', 'error');

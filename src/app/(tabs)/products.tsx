@@ -27,7 +27,6 @@ import {
 } from '@/components/steadfast-ui';
 import { formatBDT, SteadfastTheme } from '@/constants/steadfast-theme';
 import { useApp } from '@/context/AppContext';
-import { api } from '@/services/api';
 import { Product } from '@/types/models';
 
 export default function ProductsScreen() {
@@ -38,6 +37,9 @@ export default function ProductsScreen() {
     hasLoadedProducts,
     productsError,
     refreshProducts,
+    createProductLocal,
+    updateProductLocal,
+    deleteProductLocal,
     showToast,
   } = useApp();
 
@@ -118,7 +120,7 @@ export default function ProductsScreen() {
     setSaving(true);
     try {
       if (editing) {
-        await api.updateProduct({
+        await updateProductLocal({
           id: editing._id,
           name: name.trim(),
           sku: sku.trim(),
@@ -128,7 +130,7 @@ export default function ProductsScreen() {
         });
         showToast('Product updated', 'success');
       } else {
-        await api.createProduct({
+        await createProductLocal({
           name: name.trim(),
           sku: sku.trim(),
           price: parsedPrice,
@@ -139,7 +141,6 @@ export default function ProductsScreen() {
       }
       triggerHaptic('success');
       setModalOpen(false);
-      await refreshProducts();
     } catch (err: any) {
       showToast(err?.message || 'Could not save product', 'error');
     } finally {
@@ -152,10 +153,9 @@ export default function ProductsScreen() {
     const target = editing;
     const runDelete = async () => {
       try {
-        await api.deleteProduct(target._id);
+        await deleteProductLocal(target._id);
         setModalOpen(false);
         showToast('Product deleted', 'info');
-        await refreshProducts();
       } catch (err: any) {
         showToast(err?.message || 'Delete failed', 'error');
       }
@@ -268,6 +268,10 @@ export default function ProductsScreen() {
           <FlatList
             data={filtered}
             keyExtractor={(item) => item._id}
+            removeClippedSubviews
+            initialNumToRender={12}
+            maxToRenderPerBatch={10}
+            windowSize={7}
             contentInsetAdjustmentBehavior="automatic"
             contentContainerStyle={styles.listContent}
             refreshControl={

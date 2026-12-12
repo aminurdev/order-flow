@@ -22,6 +22,18 @@ import {
 let authToken: string | null = null;
 let customApiUrl: string | null = null;
 
+export class ApiError extends Error {
+  status: number;
+  isNetworkError: boolean;
+
+  constructor(message: string, status = 0, isNetworkError = false) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.isNetworkError = isNetworkError;
+  }
+}
+
 export function setApiAuthToken(token: string | null) {
   authToken = token;
 }
@@ -34,30 +46,44 @@ export function getCustomApiUrl(): string | null {
   return customApiUrl;
 }
 
+/**
+ * Resolves the external Node.js serverless backend URL.
+ * Priority:
+ * 1. User-configured URL saved in-app
+ * 2. Build-time EXPO_PUBLIC_API_URL (.env / EAS secrets)
+ * 3. Dev-only fallback to local standalone backend on port 3001
+ */
 export function getApiBaseUrl(): string {
   if (customApiUrl) return customApiUrl;
+
   const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
-  if (envUrl) return envUrl.replace(/\/+$/, '');
-
-  if (Platform.OS === 'web') {
-    return '';
+  if (envUrl && !envUrl.includes('your-backend.vercel.app')) {
+    return envUrl.replace(/\/+$/, '');
   }
 
-  const hostUri =
-    Constants.expoConfig?.hostUri ||
-    (Constants as any).manifest2?.extra?.expoGo?.debuggerHost ||
-    (Constants as any).manifest?.debuggerHost;
+  // Only infer local dev host in __DEV__; never fall back to unreachable 10.0.2.2 in release APKs
+  if (typeof __DEV__ !== 'undefined' && __DEV__) {
+    if (Platform.OS === 'web') {
+      return 'http://localhost:3001';
+    }
 
-  if (hostUri) {
-    const host = hostUri.split(':')[0];
-    const port = hostUri.split(':')[1] || '8081';
-    return `http://${host}:${port}`;
+    const hostUri =
+      Constants.expoConfig?.hostUri ||
+      (Constants as any).manifest2?.extra?.expoGo?.debuggerHost ||
+      (Constants as any).manifest?.debuggerHost;
+
+    if (hostUri) {
+      const host = hostUri.split(':')[0];
+      return `http://${host}:3001`;
+    }
+
+    if (Platform.OS === 'android') {
+      return 'http://10.0.2.2:3001';
+    }
+    return 'http://localhost:3001';
   }
 
-  if (Platform.OS === 'android') {
-    return 'http://10.0.2.2:8081';
-  }
-  return 'http://localhost:8081';
+  return '';
 }
 
 async function apiRequest<T = any>(
@@ -65,9 +91,18 @@ async function apiRequest<T = any>(
   options: {
     method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
     body?: unknown;
+    timeoutMs?: number;
   } = {}
 ): Promise<T> {
   const base = getApiBaseUrl();
+  if (!base) {
+    throw new ApiError(
+      'Backend server URL is not configured. Tap "Server" on the login screen and enter your deployed Node.js API URL.',
+      0,
+      true
+    );
+  }
+
   const url = `${base}${path}`;
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -79,17 +114,33 @@ async function apiRequest<T = any>(
     headers['Authorization'] = `Bearer ${authToken}`;
   }
 
+  const timeoutMs = options.timeoutMs ?? 12_000;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
   let res: Response;
   try {
     res = await fetch(url, {
       method: options.method || 'GET',
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: controller.signal,
     });
   } catch (err: any) {
-    throw new Error(
-      `Cannot reach API server (${url}). Check that your server is running or update Server URL. ${err?.message || ''}`.trim()
+    if (err?.name === 'AbortError') {
+      throw new ApiError(
+        `Server timed out after ${Math.round(timeoutMs / 1000)}s (${base}). Check your internet or Server URL.`,
+        0,
+        true
+      );
+    }
+    throw new ApiError(
+      `Cannot reach API server (${base}). Check your internet or Server URL.`,
+      0,
+      true
     );
+  } finally {
+    clearTimeout(timer);
   }
 
   const text = await res.text();
@@ -97,35 +148,103 @@ async function apiRequest<T = any>(
   try {
     json = text ? JSON.parse(text) : {};
   } catch {
-    throw new Error(`Unexpected response (HTTP ${res.status})`);
+    throw new ApiError(`Unexpected server response (HTTP ${res.status})`, res.status, false);
   }
 
   if (!res.ok || json.success === false) {
-    throw new Error(json.error || json.message || `Request failed (HTTP ${res.status})`);
+    throw new ApiError(
+      json.error || json.message || `Request failed (HTTP ${res.status})`,
+      res.status,
+      false
+    );
   }
   return json as T;
+}
+
+export interface SyncPayloadResponse {
+  user: User;
+  settings: AppSettings;
+  health: DatabaseHealth;
+  orders: Order[];
+  products: Product[];
+  users?: User[];
+  syncedAt: string;
+}
+
+export interface LoginPayloadResponse extends SyncPayloadResponse {
+  token: string;
+}
+
+export interface CreateOrderInput {
+  _id?: string;
+  invoice?: string;
+  recipient_name: string;
+  recipient_phone: string;
+  alternative_phone?: string;
+  recipient_email?: string;
+  recipient_address: string;
+  cod_amount: number;
+  delivery_type?: 0 | 1;
+  exchange?: boolean;
+  products?: OrderProductItem[];
+  manualProductText?: string;
+  note?: string;
+  rawInput?: string;
+  source?: OrderSource;
+  createdAt?: string;
+}
+
+export interface UpdateOrderInput {
+  id: string;
+  invoice?: string;
+  recipient_name?: string;
+  recipient_phone?: string;
+  alternative_phone?: string;
+  recipient_email?: string;
+  recipient_address?: string;
+  cod_amount?: number;
+  delivery_type?: 0 | 1;
+  exchange?: boolean;
+  products?: OrderProductItem[];
+  manualProductText?: string;
+  note?: string;
+  source?: OrderSource;
+}
+
+export interface CreateProductInput {
+  _id?: string;
+  name: string;
+  sku: string;
+  price: number;
+  category: string;
+  active?: boolean;
+  createdAt?: string;
+}
+
+export interface UpdateProductInput {
+  id: string;
+  name?: string;
+  sku?: string;
+  price?: number;
+  category?: string;
+  active?: boolean;
 }
 
 export const api = {
   // Health
   async getHealth(): Promise<DatabaseHealth> {
-    const res = await apiRequest<{ data: DatabaseHealth }>('/api/health');
+    const res = await apiRequest<{ data: DatabaseHealth }>('/api/health', {
+      timeoutMs: 8000,
+    });
     return res.data;
   },
 
-  // Auth
-  async login(
-    email: string,
-    password: string
-  ): Promise<{
-    token: string;
-    user: User;
-    settings: AppSettings;
-    health: DatabaseHealth;
-  }> {
-    return apiRequest('/api/auth', {
+  // Auth (single round-trip login + full initial cache hydration)
+  async login(email: string, password: string): Promise<LoginPayloadResponse> {
+    return apiRequest<LoginPayloadResponse>('/api/auth', {
       method: 'POST',
       body: { email, password },
+      timeoutMs: 15_000,
     });
   },
 
@@ -134,7 +253,12 @@ export const api = {
     settings: AppSettings;
     health: DatabaseHealth;
   }> {
-    return apiRequest('/api/auth');
+    return apiRequest('/api/auth', { timeoutMs: 8000 });
+  },
+
+  // Single-request full workspace sync
+  async syncAll(): Promise<SyncPayloadResponse> {
+    return apiRequest<SyncPayloadResponse>('/api/sync', { timeoutMs: 15_000 });
   },
 
   // Users (Admin)
@@ -184,13 +308,7 @@ export const api = {
     return res.data;
   },
 
-  async createProduct(payload: {
-    name: string;
-    sku: string;
-    price: number;
-    category: string;
-    active?: boolean;
-  }): Promise<Product> {
+  async createProduct(payload: CreateProductInput): Promise<Product> {
     const res = await apiRequest<{ data: Product }>('/api/products', {
       method: 'POST',
       body: payload,
@@ -198,14 +316,7 @@ export const api = {
     return res.data;
   },
 
-  async updateProduct(payload: {
-    id: string;
-    name?: string;
-    sku?: string;
-    price?: number;
-    category?: string;
-    active?: boolean;
-  }): Promise<Product> {
+  async updateProduct(payload: UpdateProductInput): Promise<Product> {
     const res = await apiRequest<{ data: Product }>('/api/products', {
       method: 'PATCH',
       body: payload,
@@ -241,46 +352,14 @@ export const api = {
     return res.data;
   },
 
-  async createOrders(
-    orders: {
-      invoice?: string;
-      recipient_name: string;
-      recipient_phone: string;
-      alternative_phone?: string;
-      recipient_email?: string;
-      recipient_address: string;
-      cod_amount: number;
-      delivery_type?: 0 | 1;
-      exchange?: boolean;
-      products?: OrderProductItem[];
-      manualProductText?: string;
-      note?: string;
-      rawInput?: string;
-      source?: OrderSource;
-    }[]
-  ): Promise<{ data: Order[]; count: number }> {
+  async createOrders(orders: CreateOrderInput[]): Promise<{ data: Order[]; count: number }> {
     return apiRequest('/api/orders', {
       method: 'POST',
       body: { orders },
     });
   },
 
-  async updateOrder(payload: {
-    id: string;
-    invoice?: string;
-    recipient_name?: string;
-    recipient_phone?: string;
-    alternative_phone?: string;
-    recipient_email?: string;
-    recipient_address?: string;
-    cod_amount?: number;
-    delivery_type?: 0 | 1;
-    exchange?: boolean;
-    products?: OrderProductItem[];
-    manualProductText?: string;
-    note?: string;
-    source?: OrderSource;
-  }): Promise<Order> {
+  async updateOrder(payload: UpdateOrderInput): Promise<Order> {
     const res = await apiRequest<{ data: Order }>('/api/orders', {
       method: 'PATCH',
       body: payload,
@@ -308,11 +387,12 @@ export const api = {
     return res.data;
   },
 
-  // SteadFast Courier Limited API V1 (All 21 Endpoints)
+  // SteadFast Courier Limited API V1
   async steadfastPing(): Promise<SteadFastPingResponse> {
     const res = await apiRequest<{ data: SteadFastPingResponse }>('/api/steadfast', {
       method: 'POST',
       body: { action: 'ping' },
+      timeoutMs: 10_000,
     });
     return res.data;
   },
@@ -324,6 +404,7 @@ export const api = {
     return apiRequest('/api/steadfast', {
       method: 'POST',
       body: { action: 'place_order', orderId },
+      timeoutMs: 20_000,
     });
   },
 
@@ -331,6 +412,7 @@ export const api = {
     message: string;
     placedCount: number;
     failedCount: number;
+    updatedOrders?: Order[];
     details: {
       invoice: string;
       status: 'success' | 'error';
@@ -343,6 +425,7 @@ export const api = {
     return apiRequest('/api/steadfast', {
       method: 'POST',
       body: { action: 'bulk_place', orderIds },
+      timeoutMs: 30_000,
     });
   },
 
@@ -357,6 +440,7 @@ export const api = {
     return apiRequest('/api/steadfast', {
       method: 'POST',
       body: { action: 'check_status', ...params },
+      timeoutMs: 15_000,
     });
   },
 
@@ -364,17 +448,20 @@ export const api = {
     const res = await apiRequest<{ tracking: SteadFastTrackingEvent[] }>('/api/steadfast', {
       method: 'POST',
       body: { action: 'trackings_by_invoice', invoice },
+      timeoutMs: 15_000,
     });
     return res.tracking;
   },
 
   async steadfastSyncAllStatuses(): Promise<{
     syncedCount: number;
+    updatedOrders?: Order[];
     message: string;
   }> {
     return apiRequest('/api/steadfast', {
       method: 'POST',
       body: { action: 'sync_all_statuses' },
+      timeoutMs: 30_000,
     });
   },
 
@@ -382,6 +469,7 @@ export const api = {
     const res = await apiRequest<{ states: SteadFastParcelStates }>('/api/steadfast', {
       method: 'POST',
       body: { action: 'parcel_states' },
+      timeoutMs: 15_000,
     });
     return res.states;
   },
@@ -390,6 +478,7 @@ export const api = {
     const res = await apiRequest<{ data: SteadFastStats }>('/api/steadfast', {
       method: 'POST',
       body: { action: 'stats', ...opts },
+      timeoutMs: 15_000,
     });
     return res.data;
   },
@@ -403,6 +492,7 @@ export const api = {
     const res = await apiRequest<{ data: SteadFastReturnRequest }>('/api/steadfast', {
       method: 'POST',
       body: { action: 'create_return_request', ...params },
+      timeoutMs: 15_000,
     });
     return res.data;
   },
@@ -411,6 +501,7 @@ export const api = {
     const res = await apiRequest<{ data: any }>('/api/steadfast', {
       method: 'POST',
       body: { action: 'get_return_requests', page },
+      timeoutMs: 15_000,
     });
     return res.data;
   },
@@ -419,6 +510,7 @@ export const api = {
     return apiRequest('/api/steadfast', {
       method: 'POST',
       body: { action: 'get_balance' },
+      timeoutMs: 15_000,
     });
   },
 
@@ -426,6 +518,7 @@ export const api = {
     const res = await apiRequest<{ payments: SteadFastPayment[] }>('/api/steadfast', {
       method: 'POST',
       body: { action: 'get_payments', page, sort },
+      timeoutMs: 15_000,
     });
     return res.payments;
   },
@@ -434,6 +527,7 @@ export const api = {
     const res = await apiRequest<{ data: FraudCheckResult }>('/api/steadfast', {
       method: 'POST',
       body: { action: 'fraud_check', phone },
+      timeoutMs: 15_000,
     });
     return res.data;
   },
