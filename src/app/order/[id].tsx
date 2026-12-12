@@ -225,8 +225,8 @@ export default function OrderDetailScreen() {
   const addedByLabel = isOwner ? 'You' : order.createdByName || 'Staff';
   const statusMeta = isDraft
     ? {
-        label: 'Draft · Local Only',
-        shortLabel: 'Draft',
+        label: 'Not Submitted',
+        shortLabel: 'Pending',
         color: SteadfastTheme.warning,
         bg: SteadfastTheme.warningContainer,
         border: SteadfastTheme.warningBorder,
@@ -315,7 +315,7 @@ export default function OrderDetailScreen() {
       }
       setEditing(false);
       triggerHaptic('success');
-      showToast('Order verified & sent to production database', 'success');
+      showToast('Order submitted', 'success');
     } catch (err: any) {
       showToast(err?.message || 'Could not verify draft', 'error');
     } finally {
@@ -465,14 +465,8 @@ export default function OrderDetailScreen() {
   return (
     <View style={styles.root}>
       <SHeader
-        title={order.invoice}
-        subtitle={
-          isDraft
-            ? `Draft by ${addedByLabel}${addedAgo ? ` · ${addedAgo}` : ''}`
-            : isPlaced && order.consignment_id
-            ? `CN#${order.consignment_id} · Added by ${addedByLabel}${addedAgo ? ` · ${addedAgo}` : ''}`
-            : `Added by ${addedByLabel}${addedAgo ? ` · ${addedAgo}` : ''}`
-        }
+        title={order.recipient_name}
+        subtitle={`Added by ${addedByLabel}${addedAgo ? ` · ${addedAgo}` : ''}`}
         onBack={() => router.back()}
         onTitlePress={() => copyText(order.invoice, 'Invoice ID')}
         rightSlot={
@@ -778,18 +772,14 @@ export default function OrderDetailScreen() {
                   </SCard>
                 ) : null}
 
-                {/* Draft Verification Card OR SteadFast Courier Card */}
                 {isDraft ? (
                   <SCard tonal>
                     <SButton
-                      label="Verify & Submit to Database"
-                      icon="verified"
+                      label="Submit Order"
+                      icon="check-circle"
                       loading={verifyingDraft}
                       onPress={handleVerifyDraft}
                     />
-                    <Text style={styles.placeHint}>
-                      Drafts stay on this device only. After verifying, the order moves to the real database for Admin review &amp; SteadFast submission.
-                    </Text>
                   </SCard>
                 ) : isPlaced ? (
                   <SCard>
@@ -921,11 +911,10 @@ export default function OrderDetailScreen() {
                 ) : null}
 
                 <Text style={styles.footerMeta}>
-                  {isDraft ? 'Draft by' : 'Added by'} {addedByLabel}
-                  {addedAgo ? ` · ${addedAgo}` : ''} ·{' '}
-                  {new Date(order.createdAt).toLocaleString()}
+                  Added by {addedByLabel}
+                  {addedAgo ? ` · ${addedAgo}` : ''}
                   {!isDraft && isPlaced && !isAdmin
-                    ? ' · Submitted by Admin (read-only)'
+                    ? ' · Submitted (read-only)'
                     : !isDraft && !isAdmin && !isOwner
                     ? ` · Only ${order.createdByName || 'creator'} or Admin can edit`
                     : ''}
