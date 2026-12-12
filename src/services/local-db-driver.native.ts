@@ -26,6 +26,14 @@ function getDb(): SQLite.SQLiteDatabase {
     CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 
+    CREATE TABLE IF NOT EXISTS drafts (
+      id TEXT PRIMARY KEY NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      data TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_drafts_created_at ON drafts(created_at DESC);
+
     CREATE TABLE IF NOT EXISTS products (
       id TEXT PRIMARY KEY NOT NULL,
       created_at TEXT NOT NULL,
@@ -89,6 +97,9 @@ export const localDbDriver: LocalDbDriver = {
     const orderRows = db.getAllSync<{ data: string }>(
       'SELECT data FROM orders ORDER BY created_at DESC'
     );
+    const draftRows = db.getAllSync<{ data: string }>(
+      'SELECT data FROM drafts ORDER BY created_at DESC'
+    );
     const productRows = db.getAllSync<{ data: string }>(
       'SELECT data FROM products ORDER BY created_at DESC'
     );
@@ -107,6 +118,9 @@ export const localDbDriver: LocalDbDriver = {
       orders: orderRows
         .map((r) => safeParse<Order | null>(r.data, null))
         .filter((o): o is Order => o !== null),
+      drafts: draftRows
+        .map((r) => safeParse<Order | null>(r.data, null))
+        .filter((d): d is Order => d !== null),
       products: productRows
         .map((r) => safeParse<Product | null>(r.data, null))
         .filter((p): p is Product => p !== null),
@@ -188,6 +202,49 @@ export const localDbDriver: LocalDbDriver = {
     const db = getDb();
     const row = db.getFirstSync<{ data: string }>('SELECT data FROM orders WHERE id = ?', [id]);
     return safeParse<Order | null>(row?.data, null);
+  },
+
+  async upsertDrafts(drafts: Order[]): Promise<void> {
+    if (drafts.length === 0) return;
+    const db = getDb();
+    db.withTransactionSync(() => {
+      const stmt = db.prepareSync(
+        `INSERT INTO drafts (id, created_at, updated_at, data)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           created_at = excluded.created_at,
+           updated_at = excluded.updated_at,
+           data = excluded.data`
+      );
+      try {
+        for (const d of drafts) {
+          stmt.executeSync([
+            d._id,
+            d.createdAt,
+            d.updatedAt || d.createdAt,
+            JSON.stringify(d),
+          ]);
+        }
+      } finally {
+        stmt.finalizeSync();
+      }
+    });
+  },
+
+  async deleteDraft(id: string): Promise<void> {
+    const db = getDb();
+    db.runSync('DELETE FROM drafts WHERE id = ?', [id]);
+  },
+
+  async getDraftById(id: string): Promise<Order | null> {
+    const db = getDb();
+    const row = db.getFirstSync<{ data: string }>('SELECT data FROM drafts WHERE id = ?', [id]);
+    return safeParse<Order | null>(row?.data, null);
+  },
+
+  async clearDrafts(): Promise<void> {
+    const db = getDb();
+    db.runSync('DELETE FROM drafts');
   },
 
   async replaceProducts(products: Product[]): Promise<void> {
@@ -313,6 +370,7 @@ export const localDbDriver: LocalDbDriver = {
     db.withTransactionSync(() => {
       db.runSync('DELETE FROM meta');
       db.runSync('DELETE FROM orders');
+      db.runSync('DELETE FROM drafts');
       db.runSync('DELETE FROM products');
       db.runSync('DELETE FROM users');
       db.runSync('DELETE FROM sync_queue');

@@ -18,6 +18,7 @@ export function getDefaultSettings(): AppSettings {
       'cod_amount',
       'product_or_note',
     ],
+    requiredOrderFields: ['recipient_name', 'recipient_phone', 'recipient_address'],
     autoCalculateCodFromProducts: true,
     defaultDeliveryCharge: 0,
     invoicePrefix: 'ORD',

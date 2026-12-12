@@ -103,11 +103,20 @@ export type LineFieldKey =
   | 'cod_amount'
   | 'product_or_note';
 
+export type RequiredOrderFieldKey =
+  | 'recipient_name'
+  | 'recipient_phone'
+  | 'recipient_address'
+  | 'cod_amount'
+  | 'product'
+  | 'note';
+
 export interface AppSettings {
   _id?: string;
   defaultOrderInputMode: OrderInputMode;
   productInputMode: ProductInputMode;
   lineByLineOrder: LineFieldKey[];
+  requiredOrderFields?: RequiredOrderFieldKey[];
   autoCalculateCodFromProducts: boolean;
   defaultDeliveryCharge: number;
   invoicePrefix: string;

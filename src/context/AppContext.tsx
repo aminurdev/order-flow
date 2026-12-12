@@ -61,6 +61,7 @@ interface AppContextValue {
   health: DatabaseHealth | null;
   products: Product[];
   orders: Order[];
+  drafts: Order[];
   users: User[];
   loadingOrders: boolean;
   hasLoadedOrders: boolean;
@@ -87,6 +88,13 @@ interface AppContextValue {
   refreshHealth: () => Promise<void>;
   refreshBalance: () => Promise<void>;
 
+  // Local-only draft workflow (stays on device until verified and submitted to real DB)
+  createDraftsLocal: (inputs: CreateOrderInput[]) => Promise<Order[]>;
+  updateDraftLocal: (payload: UpdateOrderInput) => Promise<Order | null>;
+  deleteDraftLocal: (id: string) => Promise<void>;
+  verifyDraftToOrder: (id: string) => Promise<Order | null>;
+  verifyAllDrafts: () => Promise<Order[]>;
+
   // Zero-latency local-first CRUD (writes to local SQLite immediately, syncs in background)
   createOrdersLocal: (inputs: CreateOrderInput[]) => Promise<Order[]>;
   updateOrderLocal: (payload: UpdateOrderInput) => Promise<Order | null>;
@@ -111,6 +119,7 @@ const DEFAULT_CLIENT_SETTINGS: AppSettings = {
     'cod_amount',
     'product_or_note',
   ],
+  requiredOrderFields: ['recipient_name', 'recipient_phone', 'recipient_address'],
   autoCalculateCodFromProducts: true,
   defaultDeliveryCharge: 0,
   invoicePrefix: 'ORD',
@@ -133,6 +142,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [productsError, setProductsError] = useState<string | null>(null);
 
   const [orders, setOrders] = useState<Order[]>([]);
+  const [drafts, setDrafts] = useState<Order[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [hasLoadedOrders, setHasLoadedOrders] = useState(false);
   const [ordersError, setOrdersError] = useState<string | null>(null);
@@ -154,6 +164,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const userRef = useRef<User | null>(null);
   const settingsRef = useRef<AppSettings>(DEFAULT_CLIENT_SETTINGS);
   const ordersRef = useRef<Order[]>([]);
+  const draftsRef = useRef<Order[]>([]);
   const productsRef = useRef<Product[]>([]);
 
   useEffect(() => {
@@ -165,6 +176,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     ordersRef.current = orders;
   }, [orders]);
+  useEffect(() => {
+    draftsRef.current = drafts;
+  }, [drafts]);
   useEffect(() => {
     productsRef.current = products;
   }, [products]);
@@ -188,6 +202,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     ]);
     setUser(null);
     setOrders([]);
+    setDrafts([]);
     setHasLoadedOrders(false);
     setOrdersError(null);
     setProducts([]);
@@ -355,6 +370,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             if (cached.settings) setSettings(cached.settings);
             if (cached.health) setHealth(cached.health);
             setOrders(cached.orders);
+            setDrafts(cached.drafts || []);
             setHasLoadedOrders(true);
             setProducts(cached.products);
             setHasLoadedProducts(true);
@@ -560,6 +576,108 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     showToast('Signed out', 'info');
   }, [clearSessionState, showToast]);
 
+  // --- LOCAL-ONLY DRAFT WORKFLOW (NOT POSTED TO PRODUCTION DB UNTIL VERIFIED) ---
+
+  const createDraftsLocal = useCallback(async (inputs: CreateOrderInput[]): Promise<Order[]> => {
+    const currentUser = userRef.current;
+    const currentSettings = settingsRef.current;
+    const now = new Date().toISOString();
+
+    const createdDrafts: Order[] = inputs.map((item) => {
+      const id = item._id || generateClientObjectId();
+      const invoice =
+        (item.invoice || '').trim().replace(/[^a-zA-Z0-9_-]/g, '') ||
+        generateInvoiceId(currentSettings.invoicePrefix || 'ORD');
+
+      return {
+        _id: id,
+        invoice,
+        recipient_name: item.recipient_name.trim(),
+        recipient_phone: item.recipient_phone.trim(),
+        alternative_phone: item.alternative_phone?.trim() || undefined,
+        recipient_email: item.recipient_email?.trim() || undefined,
+        recipient_address: item.recipient_address.trim(),
+        cod_amount: Number(item.cod_amount || 0),
+        delivery_type: item.delivery_type === 1 ? 1 : 0,
+        exchange: Boolean(item.exchange),
+        products: item.products || [],
+        manualProductText: (item.manualProductText || '').trim(),
+        note: (item.note || '').trim(),
+        rawInput: item.rawInput,
+        source: item.source || 'other',
+        status: 'draft',
+        consignment_id: null,
+        tracking_code: null,
+        tracking_link: null,
+        delivery_status: null,
+        service_alert: null,
+        placedAt: null,
+        placedBy: null,
+        placedByName: null,
+        createdBy: currentUser?._id || '',
+        createdByName: currentUser?.name || '',
+        createdAt: item.createdAt || now,
+        updatedAt: now,
+      };
+    });
+
+    await localDb.upsertDrafts(createdDrafts);
+    setDrafts((prev) => [...createdDrafts, ...prev]);
+    return createdDrafts;
+  }, []);
+
+  const updateDraftLocal = useCallback(
+    async (payload: UpdateOrderInput): Promise<Order | null> => {
+      const existing =
+        draftsRef.current.find((d) => d._id === payload.id) ||
+        (await localDb.getDraftById(payload.id));
+      if (!existing) return null;
+
+      const updated: Order = {
+        ...existing,
+        ...(payload.invoice !== undefined ? { invoice: payload.invoice } : {}),
+        ...(payload.recipient_name !== undefined
+          ? { recipient_name: payload.recipient_name }
+          : {}),
+        ...(payload.recipient_phone !== undefined
+          ? { recipient_phone: payload.recipient_phone }
+          : {}),
+        ...(payload.alternative_phone !== undefined
+          ? { alternative_phone: payload.alternative_phone }
+          : {}),
+        ...(payload.recipient_email !== undefined
+          ? { recipient_email: payload.recipient_email }
+          : {}),
+        ...(payload.recipient_address !== undefined
+          ? { recipient_address: payload.recipient_address }
+          : {}),
+        ...(payload.cod_amount !== undefined ? { cod_amount: payload.cod_amount } : {}),
+        ...(payload.delivery_type !== undefined
+          ? { delivery_type: payload.delivery_type }
+          : {}),
+        ...(payload.exchange !== undefined ? { exchange: payload.exchange } : {}),
+        ...(payload.products !== undefined ? { products: payload.products } : {}),
+        ...(payload.manualProductText !== undefined
+          ? { manualProductText: payload.manualProductText }
+          : {}),
+        ...(payload.note !== undefined ? { note: payload.note } : {}),
+        ...(payload.source !== undefined ? { source: payload.source } : {}),
+        status: 'draft',
+        updatedAt: new Date().toISOString(),
+      };
+
+      await localDb.upsertDrafts([updated]);
+      setDrafts((prev) => prev.map((d) => (d._id === updated._id ? updated : d)));
+      return updated;
+    },
+    []
+  );
+
+  const deleteDraftLocal = useCallback(async (id: string): Promise<void> => {
+    await localDb.deleteDraft(id);
+    setDrafts((prev) => prev.filter((d) => d._id !== id));
+  }, []);
+
   // --- ZERO-LATENCY LOCAL-FIRST MUTATIONS ---
 
   const createOrdersLocal = useCallback(
@@ -639,6 +757,69 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [triggerBackgroundSync]
   );
+
+  const verifyDraftToOrder = useCallback(
+    async (id: string): Promise<Order | null> => {
+      const target =
+        draftsRef.current.find((d) => d._id === id) || (await localDb.getDraftById(id));
+      if (!target) return null;
+
+      const [submitted] = await createOrdersLocal([
+        {
+          _id: target._id,
+          invoice: target.invoice,
+          recipient_name: target.recipient_name,
+          recipient_phone: target.recipient_phone,
+          alternative_phone: target.alternative_phone,
+          recipient_email: target.recipient_email,
+          recipient_address: target.recipient_address,
+          cod_amount: target.cod_amount,
+          delivery_type: target.delivery_type,
+          exchange: target.exchange,
+          products: target.products,
+          manualProductText: target.manualProductText,
+          note: target.note,
+          rawInput: target.rawInput,
+          source: target.source,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+
+      await localDb.deleteDraft(id);
+      setDrafts((prev) => prev.filter((d) => d._id !== id));
+      return submitted || null;
+    },
+    [createOrdersLocal]
+  );
+
+  const verifyAllDrafts = useCallback(async (): Promise<Order[]> => {
+    const list = draftsRef.current;
+    if (list.length === 0) return [];
+    const now = new Date().toISOString();
+    const submitted = await createOrdersLocal(
+      list.map((d) => ({
+        _id: d._id,
+        invoice: d.invoice,
+        recipient_name: d.recipient_name,
+        recipient_phone: d.recipient_phone,
+        alternative_phone: d.alternative_phone,
+        recipient_email: d.recipient_email,
+        recipient_address: d.recipient_address,
+        cod_amount: d.cod_amount,
+        delivery_type: d.delivery_type,
+        exchange: d.exchange,
+        products: d.products,
+        manualProductText: d.manualProductText,
+        note: d.note,
+        rawInput: d.rawInput,
+        source: d.source,
+        createdAt: now,
+      }))
+    );
+    await localDb.clearDrafts();
+    setDrafts([]);
+    return submitted;
+  }, [createOrdersLocal]);
 
   const updateOrderLocal = useCallback(
     async (payload: UpdateOrderInput): Promise<Order | null> => {
@@ -838,6 +1019,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         health,
         products,
         orders,
+        drafts,
         users,
         loadingOrders,
         hasLoadedOrders,
@@ -862,6 +1044,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         refreshSettings,
         refreshHealth,
         refreshBalance,
+        createDraftsLocal,
+        updateDraftLocal,
+        deleteDraftLocal,
+        verifyDraftToOrder,
+        verifyAllDrafts,
         createOrdersLocal,
         updateOrderLocal,
         deleteOrderLocal,

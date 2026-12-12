@@ -5,6 +5,7 @@ import { LocalCacheSnapshot, LocalDbDriver, SyncQueueItem } from './local-db-typ
 const KEYS = {
   meta: 'orderflow_cache_meta_v2',
   orders: 'orderflow_cache_orders_v2',
+  drafts: 'orderflow_cache_drafts_v2',
   products: 'orderflow_cache_products_v2',
   users: 'orderflow_cache_users_v2',
   queue: 'orderflow_cache_queue_v2',
@@ -44,6 +45,7 @@ export const localDbDriver: LocalDbDriver = {
     const entries = await AsyncStorage.multiGet([
       KEYS.meta,
       KEYS.orders,
+      KEYS.drafts,
       KEYS.products,
       KEYS.users,
       KEYS.queue,
@@ -56,6 +58,7 @@ export const localDbDriver: LocalDbDriver = {
       lastSyncedAt: null,
     });
     const orders = safeParse<Order[]>(map.get(KEYS.orders) ?? null, []);
+    const drafts = safeParse<Order[]>(map.get(KEYS.drafts) ?? null, []);
     const products = safeParse<Product[]>(map.get(KEYS.products) ?? null, []);
     const users = safeParse<User[]>(map.get(KEYS.users) ?? null, []);
     const queue = safeParse<SyncQueueItem[]>(map.get(KEYS.queue) ?? null, []);
@@ -65,6 +68,7 @@ export const localDbDriver: LocalDbDriver = {
       settings: meta.settings,
       health: meta.health,
       orders,
+      drafts,
       products,
       users,
       lastSyncedAt: meta.lastSyncedAt,
@@ -118,6 +122,36 @@ export const localDbDriver: LocalDbDriver = {
   async getOrderById(id: string): Promise<Order | null> {
     const current = await readList<Order>(KEYS.orders);
     return current.find((o) => o._id === id) || null;
+  },
+
+  async upsertDrafts(incoming: Order[]): Promise<void> {
+    if (incoming.length === 0) return;
+    const current = await readList<Order>(KEYS.drafts);
+    const byId = new Map(current.map((d) => [d._id, d]));
+    for (const d of incoming) {
+      byId.set(d._id, d);
+    }
+    const merged = Array.from(byId.values()).sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt)
+    );
+    await writeJson(KEYS.drafts, merged);
+  },
+
+  async deleteDraft(id: string): Promise<void> {
+    const current = await readList<Order>(KEYS.drafts);
+    await writeJson(
+      KEYS.drafts,
+      current.filter((d) => d._id !== id)
+    );
+  },
+
+  async getDraftById(id: string): Promise<Order | null> {
+    const current = await readList<Order>(KEYS.drafts);
+    return current.find((d) => d._id === id) || null;
+  },
+
+  async clearDrafts(): Promise<void> {
+    await AsyncStorage.removeItem(KEYS.drafts);
   },
 
   async replaceProducts(products: Product[]): Promise<void> {
@@ -190,6 +224,7 @@ export const localDbDriver: LocalDbDriver = {
     await AsyncStorage.multiRemove([
       KEYS.meta,
       KEYS.orders,
+      KEYS.drafts,
       KEYS.products,
       KEYS.users,
       KEYS.queue,

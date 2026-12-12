@@ -23,6 +23,7 @@ export interface LocalCacheSnapshot {
   settings: AppSettings | null;
   health: DatabaseHealth | null;
   orders: Order[];
+  drafts: Order[];
   products: Product[];
   users: User[];
   lastSyncedAt: string | null;
@@ -41,6 +42,10 @@ export interface LocalDbDriver {
   upsertOrders(orders: Order[]): Promise<void>;
   deleteOrder(id: string): Promise<void>;
   getOrderById(id: string): Promise<Order | null>;
+  upsertDrafts(drafts: Order[]): Promise<void>;
+  deleteDraft(id: string): Promise<void>;
+  getDraftById(id: string): Promise<Order | null>;
+  clearDrafts(): Promise<void>;
   replaceProducts(products: Product[]): Promise<void>;
   upsertProduct(product: Product): Promise<void>;
   deleteProduct(id: string): Promise<void>;

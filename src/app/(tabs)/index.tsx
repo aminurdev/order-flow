@@ -1,7 +1,7 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import { router } from 'expo-router';
-import React, { memo, useCallback, useMemo, useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -32,6 +32,7 @@ import {
 } from '@/components/steadfast-ui';
 import {
   formatBDT,
+  formatRelativeTime,
   getDeliveryStatusMeta,
   SteadfastTheme,
 } from '@/constants/steadfast-theme';
@@ -39,7 +40,7 @@ import { useApp } from '@/context/AppContext';
 import { api } from '@/services/api';
 import { Order } from '@/types/models';
 
-type FilterTab = 'all' | 'pending' | 'in_transit' | 'delivered' | 'cancelled';
+type FilterTab = 'all' | 'drafts' | 'pending' | 'in_transit' | 'delivered' | 'cancelled';
 type SortMode = 'newest' | 'cod_desc' | 'pending_first';
 
 const CANCELLED_STATUSES = new Set([
@@ -59,7 +60,9 @@ const DELIVERED_STATUSES = new Set([
 
 interface OrderCardProps {
   item: Order;
+  currentUserId?: string;
   isAdmin: boolean;
+  nowTick: number;
   bulkMode: boolean;
   isSelected: boolean;
   busyOrderId: string | null;
@@ -69,11 +72,15 @@ interface OrderCardProps {
   onCopy: (text: string, label: string) => void;
   onQuickPlace: (order: Order) => void;
   onQuickSync: (order: Order) => void;
+  onVerifyDraft: (order: Order) => void;
+  onDeleteDraft: (order: Order) => void;
 }
 
 const OrderCard = memo(function OrderCard({
   item,
+  currentUserId,
   isAdmin,
+  nowTick,
   bulkMode,
   isSelected,
   busyOrderId,
@@ -83,9 +90,24 @@ const OrderCard = memo(function OrderCard({
   onCopy,
   onQuickPlace,
   onQuickSync,
+  onVerifyDraft,
+  onDeleteDraft,
 }: OrderCardProps) {
+  const isDraft = item.status === 'draft';
   const isPlaced = item.status === 'placed';
-  const meta = isPlaced
+  const isOwner = Boolean(currentUserId && item.createdBy === currentUserId);
+  const canEditOrder = isDraft || isAdmin || (!isPlaced && isOwner);
+
+  const meta = isDraft
+    ? {
+        label: 'Draft (Local)',
+        shortLabel: 'Draft',
+        color: SteadfastTheme.warning,
+        bg: SteadfastTheme.warningContainer,
+        border: SteadfastTheme.warningBorder,
+        icon: 'edit-note',
+      }
+    : isPlaced
     ? getDeliveryStatusMeta(item.delivery_status || 'in_review')
     : getDeliveryStatusMeta(null);
   const isBusy = busyOrderId === item._id;
@@ -99,6 +121,9 @@ const OrderCard = memo(function OrderCard({
 
   const displayCode =
     isPlaced && item.consignment_id ? `CN#${item.consignment_id}` : item.invoice;
+
+  const addedByLabel = isOwner ? 'You' : item.createdByName || 'Staff';
+  const addedAgo = formatRelativeTime(item.createdAt, nowTick);
 
   const statusIcon = meta.icon as keyof typeof MaterialIcons.glyphMap;
 
@@ -249,12 +274,71 @@ const OrderCard = memo(function OrderCard({
             </Text>
           </View>
         ) : null}
+
+        {/* Attribution & Relative Time: Who added + 1 minute ago */}
+        <View style={styles.attributionRow}>
+          <MaterialIcons name="schedule" size={12} color={SteadfastTheme.muted} />
+          <Text style={styles.attributionText} numberOfLines={1}>
+            {isDraft ? `Draft by ${addedByLabel}` : `Added by ${addedByLabel}`}
+            {addedAgo ? ` · ${addedAgo}` : ''}
+          </Text>
+          {!isDraft && !isAdmin && !isOwner ? (
+            <View style={styles.readOnlyPill}>
+              <MaterialIcons name="visibility" size={11} color={SteadfastTheme.muted} />
+              <Text style={styles.readOnlyText}>View only</Text>
+            </View>
+          ) : null}
+        </View>
       </View>
 
       {/* Bottom One-Tap Action Strip (hidden in bulk selection mode) */}
       {!bulkMode ? (
         <View style={styles.cardFooter}>
-          {!isPlaced && isAdmin ? (
+          {isDraft ? (
+            <>
+              <Pressable
+                onPress={(e) => {
+                  e.stopPropagation();
+                  onPress(item);
+                }}
+                style={({ pressed }) => [
+                  styles.footerMintBtn,
+                  pressed && { opacity: 0.78 },
+                ]}
+              >
+                <MaterialIcons name="edit" size={14} color={SteadfastTheme.onPrimaryContainer} />
+                <Text style={styles.footerMintText}>Check / Edit</Text>
+              </Pressable>
+              <Pressable
+                onPress={(e) => {
+                  e.stopPropagation();
+                  onDeleteDraft(item);
+                }}
+                style={({ pressed }) => [
+                  styles.footerDangerBtn,
+                  pressed && { opacity: 0.78 },
+                ]}
+                hitSlop={4}
+              >
+                <MaterialIcons name="delete-outline" size={16} color={SteadfastTheme.error} />
+              </Pressable>
+              <Pressable
+                disabled={isBusy}
+                onPress={(e) => {
+                  e.stopPropagation();
+                  onVerifyDraft(item);
+                }}
+                style={({ pressed }) => [
+                  styles.footerPrimaryBtn,
+                  pressed && { opacity: 0.85 },
+                  isBusy && { opacity: 0.6 },
+                ]}
+              >
+                <MaterialIcons name="verified" size={14} color="#FFFFFF" />
+                <Text style={styles.footerPrimaryText}>Verify &amp; Submit</Text>
+              </Pressable>
+            </>
+          ) : !isPlaced && isAdmin ? (
             <>
               <Pressable
                 onPress={(e) => {
@@ -337,12 +421,22 @@ const OrderCard = memo(function OrderCard({
                 onPress(item);
               }}
               style={({ pressed }) => [
-                styles.footerMintBtn,
+                canEditOrder ? styles.footerMintBtn : styles.footerNeutralBtn,
                 pressed && { opacity: 0.78 },
               ]}
             >
-              <MaterialIcons name="edit" size={15} color={SteadfastTheme.onPrimaryContainer} />
-              <Text style={styles.footerMintText}>Open Order</Text>
+              <MaterialIcons
+                name={canEditOrder ? 'edit' : 'visibility'}
+                size={15}
+                color={canEditOrder ? SteadfastTheme.onPrimaryContainer : SteadfastTheme.onSurfaceVariant}
+              />
+              <Text
+                style={
+                  canEditOrder ? styles.footerMintText : styles.footerNeutralText
+                }
+              >
+                {canEditOrder ? 'Edit Order' : 'View Details'}
+              </Text>
             </Pressable>
           )}
         </View>
@@ -400,10 +494,12 @@ const OrderCardSkeleton = memo(function OrderCardSkeleton() {
 
 export default function OrdersScreen() {
   const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams<{ tab?: string }>();
   const {
     user,
     isAdmin,
     orders,
+    drafts,
     loadingOrders,
     hasLoadedOrders,
     ordersError,
@@ -412,6 +508,9 @@ export default function OrdersScreen() {
     refreshBalance,
     refreshOrders,
     upsertOrdersCache,
+    verifyDraftToOrder,
+    verifyAllDrafts,
+    deleteDraftLocal,
     syncNow,
     showToast,
   } = useApp();
@@ -419,6 +518,20 @@ export default function OrdersScreen() {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterTab>('all');
   const [sortMode, setSortMode] = useState<SortMode>('newest');
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const [verifyingAll, setVerifyingAll] = useState(false);
+
+  useEffect(() => {
+    if (params.tab === 'drafts') {
+      setFilter('drafts');
+    }
+  }, [params.tab]);
+
+  // Keep relative times ("1 minute ago") fresh every 30s
+  useEffect(() => {
+    const t = setInterval(() => setNowTick(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
   const [bulkMode, setBulkMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [placingBulk, setPlacingBulk] = useState(false);
@@ -459,17 +572,19 @@ export default function OrdersScreen() {
     }
     return {
       all: orders.length,
+      drafts: drafts.length,
       pending,
       inTransit,
       delivered,
       cancelled,
       pendingCod,
     };
-  }, [orders]);
+  }, [orders, drafts.length]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = orders.filter((o) => {
+    const sourceList = filter === 'drafts' ? drafts : orders;
+    const list = sourceList.filter((o) => {
       if (filter === 'pending' && o.status !== 'pending') return false;
       if (filter === 'in_transit') {
         if (o.status !== 'placed') return false;
@@ -494,7 +609,8 @@ export default function OrdersScreen() {
         (o.tracking_code || '').toLowerCase().includes(q) ||
         String(o.consignment_id || '').includes(q) ||
         (o.manualProductText || '').toLowerCase().includes(q) ||
-        prodNames.includes(q)
+        prodNames.includes(q) ||
+        (o.createdByName || '').toLowerCase().includes(q)
       );
     });
 
@@ -508,7 +624,7 @@ export default function OrdersScreen() {
       });
     }
     return list;
-  }, [orders, filter, search, sortMode]);
+  }, [orders, drafts, filter, search, sortMode]);
 
   const pendingVisibleIds = useMemo(
     () => filtered.filter((o) => o.status === 'pending').map((o) => o._id),
@@ -701,6 +817,87 @@ export default function OrdersScreen() {
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Place Orders', onPress: execute },
+      ]
+    );
+  };
+
+  const handleVerifyDraft = useCallback(
+    async (draft: Order) => {
+      setBusyOrderId(draft._id);
+      try {
+        await verifyDraftToOrder(draft._id);
+        triggerHaptic('success');
+        showToast('Order verified & sent to database', 'success');
+      } catch (err: any) {
+        showToast(err?.message || 'Could not verify draft', 'error');
+      } finally {
+        setBusyOrderId(null);
+      }
+    },
+    [verifyDraftToOrder, showToast]
+  );
+
+  const handleDeleteDraft = useCallback(
+    (draft: Order) => {
+      const execute = async () => {
+        await deleteDraftLocal(draft._id);
+        triggerHaptic('medium');
+        showToast('Draft deleted', 'info');
+      };
+
+      if (process.env.EXPO_OS === 'web') {
+        if (
+          typeof window !== 'undefined' &&
+          window.confirm(`Delete draft for ${draft.recipient_name}?`)
+        ) {
+          execute();
+        }
+        return;
+      }
+
+      Alert.alert('Delete Draft', `Remove draft for ${draft.recipient_name}?`, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: execute },
+      ]);
+    },
+    [deleteDraftLocal, showToast]
+  );
+
+  const handleVerifyAllDrafts = async () => {
+    if (drafts.length === 0 || verifyingAll) return;
+    const execute = async () => {
+      setVerifyingAll(true);
+      try {
+        const submitted = await verifyAllDrafts();
+        triggerHaptic('success');
+        showToast(
+          `${submitted.length} ${submitted.length === 1 ? 'order' : 'orders'} verified & sent to database`,
+          'success'
+        );
+        setFilter('pending');
+      } catch (err: any) {
+        showToast(err?.message || 'Could not verify drafts', 'error');
+      } finally {
+        setVerifyingAll(false);
+      }
+    };
+
+    if (process.env.EXPO_OS === 'web') {
+      if (
+        typeof window !== 'undefined' &&
+        window.confirm(`Verify and submit all ${drafts.length} draft(s) to the real database?`)
+      ) {
+        execute();
+      }
+      return;
+    }
+
+    Alert.alert(
+      'Verify All Drafts',
+      `Submit all ${drafts.length} draft(s) to the real database for Admin review & SteadFast?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Verify & Submit All', onPress: execute },
       ]
     );
   };
@@ -949,6 +1146,16 @@ export default function OrdersScreen() {
           onPress={() => setFilter('all')}
         />
         <SFilterPill
+          label="Drafts"
+          count={stats.drafts}
+          selected={filter === 'drafts'}
+          onPress={() => {
+            setBulkMode(false);
+            setSelectedIds([]);
+            setFilter('drafts');
+          }}
+        />
+        <SFilterPill
           label="Pending"
           count={stats.pending}
           selected={filter === 'pending'}
@@ -974,10 +1181,55 @@ export default function OrdersScreen() {
         />
       </ScrollView>
 
+      {/* Friendly Drafts Notice when user has unverified local drafts */}
+      {stats.drafts > 0 && filter !== 'drafts' ? (
+        <Pressable
+          onPress={() => setFilter('drafts')}
+          style={({ pressed }) => [
+            styles.draftsNoticeStrip,
+            pressed && { opacity: 0.85 },
+          ]}
+        >
+          <MaterialIcons name="edit-note" size={18} color={SteadfastTheme.warning} />
+          <Text style={styles.draftsNoticeText}>
+            {stats.drafts} {stats.drafts === 1 ? 'draft' : 'drafts'} not sent to DB yet · Tap to check &amp; verify
+          </Text>
+          <MaterialIcons name="chevron-right" size={18} color={SteadfastTheme.warning} />
+        </Pressable>
+      ) : null}
+
+      {/* Drafts Bulk Verify Bar */}
+      {filter === 'drafts' && drafts.length > 0 ? (
+        <View style={styles.draftsVerifyBar}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.draftsVerifyTitle}>Local Drafts (Not in Database)</Text>
+            <Text style={styles.draftsVerifySub}>
+              Call, check &amp; edit before verifying to send for Admin review.
+            </Text>
+          </View>
+          {drafts.length > 1 ? (
+            <SButton
+              label={`Verify All (${drafts.length})`}
+              icon="verified"
+              compact
+              loading={verifyingAll}
+              onPress={handleVerifyAllDrafts}
+            />
+          ) : null}
+        </View>
+      ) : null}
+
       {/* Sub-bar: Result Count + One-Tap Sort */}
       <View style={styles.subControlRow}>
         <Text style={[styles.resultCountText, SteadfastTheme.tabularNums]}>
-          {filtered.length} {filtered.length === 1 ? 'order' : 'orders'}
+          {filtered.length}{' '}
+          {filter === 'drafts'
+            ? filtered.length === 1
+              ? 'draft'
+              : 'drafts'
+            : filtered.length === 1
+            ? 'order'
+            : 'orders'}
         </Text>
         <Pressable
           onPress={cycleSort}
@@ -1102,7 +1354,9 @@ export default function OrdersScreen() {
             renderItem={({ item }) => (
               <OrderCard
                 item={item}
+                currentUserId={user?._id}
                 isAdmin={isAdmin}
+                nowTick={nowTick}
                 bulkMode={bulkMode}
                 isSelected={selectedIds.includes(item._id)}
                 busyOrderId={busyOrderId}
@@ -1112,6 +1366,8 @@ export default function OrdersScreen() {
                 onCopy={handleCopy}
                 onQuickPlace={handleQuickPlace}
                 onQuickSync={handleQuickSync}
+                onVerifyDraft={handleVerifyDraft}
+                onDeleteDraft={handleDeleteDraft}
               />
             )}
             removeClippedSubviews
@@ -1129,11 +1385,25 @@ export default function OrdersScreen() {
             }
             ListEmptyComponent={
               <SEmptyState
-                icon={search ? 'search-off' : 'local-shipping'}
-                title={search ? 'No matching orders' : 'No orders in this view'}
+                icon={
+                  search
+                    ? 'search-off'
+                    : filter === 'drafts'
+                    ? 'edit-note'
+                    : 'local-shipping'
+                }
+                title={
+                  search
+                    ? 'No matching orders'
+                    : filter === 'drafts'
+                    ? 'No drafts right now'
+                    : 'No orders in this view'
+                }
                 subtitle={
                   search
                     ? 'Try a different phone number, consignment ID, or customer name.'
+                    : filter === 'drafts'
+                    ? 'Paste or enter a new order to save it as a local draft first, then call & verify.'
                     : filter !== 'all'
                     ? 'Switch back to All orders or create a new order.'
                     : 'Tap the + button below to paste or enter your first order.'
@@ -1698,6 +1968,106 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '700',
     color: SteadfastTheme.primaryDark,
+  },
+  footerDangerBtn: {
+    width: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: SteadfastTheme.errorContainer,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.errorBorder,
+    borderRadius: SteadfastTheme.radius.sm,
+    borderCurve: 'continuous',
+    paddingVertical: 8,
+  },
+  footerNeutralBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: SteadfastTheme.surfaceVariant,
+    borderRadius: SteadfastTheme.radius.sm,
+    borderCurve: 'continuous',
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+  },
+  footerNeutralText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: SteadfastTheme.onSurfaceVariant,
+  },
+  attributionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingTop: 4,
+    borderTopWidth: 1,
+    borderTopColor: SteadfastTheme.divider,
+  },
+  attributionText: {
+    flex: 1,
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: SteadfastTheme.muted,
+  },
+  readOnlyPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: SteadfastTheme.radius.pill,
+    backgroundColor: SteadfastTheme.surfaceVariant,
+  },
+  readOnlyText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: SteadfastTheme.muted,
+  },
+  draftsNoticeStrip: {
+    marginHorizontal: SteadfastTheme.space.lg,
+    marginTop: 4,
+    marginBottom: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: SteadfastTheme.warningContainer,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.warningBorder,
+    borderRadius: SteadfastTheme.radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  draftsNoticeText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: SteadfastTheme.onWarningContainer,
+  },
+  draftsVerifyBar: {
+    marginHorizontal: SteadfastTheme.space.lg,
+    marginTop: 4,
+    marginBottom: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: SteadfastTheme.warningContainer,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.warningBorder,
+    borderRadius: SteadfastTheme.radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  draftsVerifyTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: SteadfastTheme.onWarningContainer,
+  },
+  draftsVerifySub: {
+    fontSize: 11.5,
+    color: SteadfastTheme.onSurfaceVariant,
+    marginTop: 1,
   },
 
   // Bulk Result Modal

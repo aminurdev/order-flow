@@ -72,6 +72,22 @@ export const localDb = {
     return localDbDriver.getOrderById(id);
   },
 
+  upsertDrafts(drafts: Order[]): Promise<void> {
+    return localDbDriver.upsertDrafts(drafts);
+  },
+
+  deleteDraft(id: string): Promise<void> {
+    return localDbDriver.deleteDraft(id);
+  },
+
+  getDraftById(id: string): Promise<Order | null> {
+    return localDbDriver.getDraftById(id);
+  },
+
+  clearDrafts(): Promise<void> {
+    return localDbDriver.clearDrafts();
+  },
+
   replaceProducts(products: Product[]): Promise<void> {
     return localDbDriver.replaceProducts(products);
   },

@@ -31,6 +31,7 @@ import {
 } from '@/components/steadfast-ui';
 import {
   formatBDT,
+  formatRelativeTime,
   getDeliveryStatusMeta,
   SteadfastTheme,
 } from '@/constants/steadfast-theme';
@@ -48,20 +49,29 @@ import { toEnglishDigits } from '@/utils/order-parser';
 export default function OrderDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const {
+    user,
     isAdmin,
     orders,
+    drafts,
     products,
     settings,
     updateOrderLocal,
     deleteOrderLocal,
+    updateDraftLocal,
+    deleteDraftLocal,
+    verifyDraftToOrder,
     upsertOrdersCache,
     showToast,
   } = useApp();
 
-  const cachedOrder = orders.find((o) => o._id === String(id)) || null;
+  const cachedOrder =
+    drafts.find((d) => d._id === String(id)) ||
+    orders.find((o) => o._id === String(id)) ||
+    null;
   const [order, setOrder] = useState<Order | null>(cachedOrder);
   const [loading, setLoading] = useState(!cachedOrder);
   const [editing, setEditing] = useState(false);
+  const [verifyingDraft, setVerifyingDraft] = useState(false);
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -106,8 +116,9 @@ export default function OrderDetailScreen() {
     if (!id) return;
     const targetId = String(id);
 
-    // 1. Instant hit from in-memory / local SQLite cache (0ms latency)
-    const fromMem = orders.find((o) => o._id === targetId);
+    // 1. Instant hit from local drafts or orders in memory (0ms latency)
+    const fromMem =
+      drafts.find((d) => d._id === targetId) || orders.find((o) => o._id === targetId);
     if (fromMem) {
       setOrder(fromMem);
       hydrateForm(fromMem);
@@ -115,7 +126,9 @@ export default function OrderDetailScreen() {
       return;
     }
 
-    const fromDisk = await localDb.getOrderById(targetId).catch(() => null);
+    const fromDisk =
+      (await localDb.getDraftById(targetId).catch(() => null)) ||
+      (await localDb.getOrderById(targetId).catch(() => null));
     if (fromDisk) {
       setOrder(fromDisk);
       hydrateForm(fromDisk);
@@ -135,7 +148,7 @@ export default function OrderDetailScreen() {
     } finally {
       setLoading(false);
     }
-  }, [id, orders, upsertOrdersCache, showToast]);
+  }, [id, drafts, orders, upsertOrdersCache, showToast]);
 
   useEffect(() => {
     if (!editing) {
@@ -204,9 +217,21 @@ export default function OrderDetailScreen() {
     );
   }
 
+  const isDraft = order.status === 'draft';
   const isPlaced = order.status === 'placed';
-  const canModify = !isPlaced || isAdmin;
-  const statusMeta = isPlaced
+  const isOwner = Boolean(user?._id && order.createdBy === user._id);
+  const canModify = isDraft || isAdmin || (!isPlaced && isOwner);
+  const addedAgo = formatRelativeTime(order.createdAt);
+  const addedByLabel = isOwner ? 'You' : order.createdByName || 'Staff';
+  const statusMeta = isDraft
+    ? {
+        label: 'Draft · Local Only',
+        shortLabel: 'Draft',
+        color: SteadfastTheme.warning,
+        bg: SteadfastTheme.warningContainer,
+        border: SteadfastTheme.warningBorder,
+      }
+    : isPlaced
     ? getDeliveryStatusMeta(order.delivery_status || 'in_review')
     : getDeliveryStatusMeta(null);
 
@@ -248,7 +273,7 @@ export default function OrderDetailScreen() {
 
     setSaving(true);
     try {
-      const updated = await updateOrderLocal({
+      const payload = {
         id: order._id,
         invoice: invoice.trim(),
         recipient_name: name.trim(),
@@ -261,14 +286,17 @@ export default function OrderDetailScreen() {
         products: selectedProducts,
         manualProductText: manualText.trim(),
         note: note.trim(),
-      });
+      };
+      const updated = isDraft
+        ? await updateDraftLocal(payload)
+        : await updateOrderLocal(payload);
       if (updated) {
         setOrder(updated);
         hydrateForm(updated);
       }
       setEditing(false);
       triggerHaptic('success');
-      showToast('Order updated', 'success');
+      showToast(isDraft ? 'Draft updated' : 'Order updated', 'success');
     } catch (err: any) {
       showToast(err?.message || 'Update failed', 'error');
     } finally {
@@ -276,13 +304,36 @@ export default function OrderDetailScreen() {
     }
   };
 
+  const handleVerifyDraft = async () => {
+    if (!isDraft || verifyingDraft) return;
+    setVerifyingDraft(true);
+    try {
+      const submitted = await verifyDraftToOrder(order._id);
+      if (submitted) {
+        setOrder(submitted);
+        hydrateForm(submitted);
+      }
+      setEditing(false);
+      triggerHaptic('success');
+      showToast('Order verified & sent to production database', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not verify draft', 'error');
+    } finally {
+      setVerifyingDraft(false);
+    }
+  };
+
   const handleDelete = () => {
     if (!canModify) return;
     const execute = async () => {
       try {
-        await deleteOrderLocal(order._id);
+        if (isDraft) {
+          await deleteDraftLocal(order._id);
+        } else {
+          await deleteOrderLocal(order._id);
+        }
         triggerHaptic('medium');
-        showToast('Order deleted', 'info');
+        showToast(isDraft ? 'Draft deleted' : 'Order deleted', 'info');
         router.back();
       } catch (err: any) {
         showToast(err?.message || 'Delete failed', 'error');
@@ -416,9 +467,11 @@ export default function OrderDetailScreen() {
       <SHeader
         title={order.invoice}
         subtitle={
-          isPlaced && order.consignment_id
-            ? `CN#${order.consignment_id}`
-            : `Created by ${order.createdByName}`
+          isDraft
+            ? `Draft by ${addedByLabel}${addedAgo ? ` · ${addedAgo}` : ''}`
+            : isPlaced && order.consignment_id
+            ? `CN#${order.consignment_id} · Added by ${addedByLabel}${addedAgo ? ` · ${addedAgo}` : ''}`
+            : `Added by ${addedByLabel}${addedAgo ? ` · ${addedAgo}` : ''}`
         }
         onBack={() => router.back()}
         onTitlePress={() => copyText(order.invoice, 'Invoice ID')}
@@ -461,7 +514,9 @@ export default function OrderDetailScreen() {
           ) : (
             <View style={styles.headerLockPill}>
               <MaterialIcons name="lock" size={13} color="#FFFFFF" />
-              <Text style={styles.headerLockText}>Locked</Text>
+              <Text style={styles.headerLockText}>
+                {isPlaced ? 'Locked' : 'Read-only'}
+              </Text>
             </View>
           )
         }
@@ -534,6 +589,13 @@ export default function OrderDetailScreen() {
                       containerStyle={{ flex: 1 }}
                     />
                   </View>
+
+                  <STextField
+                    label="Delivery Note"
+                    placeholder="Optional note for rider"
+                    value={note}
+                    onChangeText={setNote}
+                  />
 
                   <SSegmentedControl<'0' | '1'>
                     value={String(deliveryType) as '0' | '1'}
@@ -636,6 +698,14 @@ export default function OrderDetailScreen() {
                     </Text>
                   </View>
 
+                  {order.note?.trim() ? (
+                    <View style={styles.noteBox}>
+                      <Text style={styles.addressText} selectable>
+                        Note: {order.note}
+                      </Text>
+                    </View>
+                  ) : null}
+
                   {order.service_alert?.message ? (
                     <View style={styles.alertBox}>
                       <MaterialIcons name="info-outline" size={16} color={SteadfastTheme.warning} />
@@ -708,8 +778,20 @@ export default function OrderDetailScreen() {
                   </SCard>
                 ) : null}
 
-                {/* SteadFast Courier Card */}
-                {isPlaced ? (
+                {/* Draft Verification Card OR SteadFast Courier Card */}
+                {isDraft ? (
+                  <SCard tonal>
+                    <SButton
+                      label="Verify & Submit to Database"
+                      icon="verified"
+                      loading={verifyingDraft}
+                      onPress={handleVerifyDraft}
+                    />
+                    <Text style={styles.placeHint}>
+                      Drafts stay on this device only. After verifying, the order moves to the real database for Admin review &amp; SteadFast submission.
+                    </Text>
+                  </SCard>
+                ) : isPlaced ? (
                   <SCard>
                     <View style={styles.sectionTop}>
                       <Text style={styles.sectionLabel}>STEADFAST COURIER</Text>
@@ -839,9 +921,14 @@ export default function OrderDetailScreen() {
                 ) : null}
 
                 <Text style={styles.footerMeta}>
-                  Created by {order.createdByName} ·{' '}
-                  {new Date(order.createdAt).toLocaleDateString()}
-                  {isPlaced && !isAdmin ? ' · Placed by Admin (read-only)' : ''}
+                  {isDraft ? 'Draft by' : 'Added by'} {addedByLabel}
+                  {addedAgo ? ` · ${addedAgo}` : ''} ·{' '}
+                  {new Date(order.createdAt).toLocaleString()}
+                  {!isDraft && isPlaced && !isAdmin
+                    ? ' · Submitted by Admin (read-only)'
+                    : !isDraft && !isAdmin && !isOwner
+                    ? ` · Only ${order.createdByName || 'creator'} or Admin can edit`
+                    : ''}
                 </Text>
               </View>
             )}

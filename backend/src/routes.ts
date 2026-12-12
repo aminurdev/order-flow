@@ -30,6 +30,7 @@ import type {
   OrderProductItem,
   OrderSource,
   Product,
+  RequiredOrderFieldKey,
   SteadFastDeliveryStatus,
   StoredUser,
   User,
@@ -42,6 +43,15 @@ const VALID_LINE_FIELDS: LineFieldKey[] = [
   'recipient_address',
   'cod_amount',
   'product_or_note',
+];
+
+const VALID_REQUIRED_FIELDS: RequiredOrderFieldKey[] = [
+  'recipient_name',
+  'recipient_phone',
+  'recipient_address',
+  'cod_amount',
+  'product',
+  'note',
 ];
 
 function setCorsHeaders(res: ServerResponse): void {
@@ -466,7 +476,15 @@ async function handleOrders(req: IncomingMessage, res: ServerResponse, url: URL)
       return sendError(
         req,
         res,
-        'This order has already been placed by Admin and cannot be edited by staff.',
+        'This order has already been submitted to SteadFast by Admin and cannot be edited by staff.',
+        403
+      );
+    }
+    if (user.role !== 'admin' && existing.createdBy !== user._id) {
+      return sendError(
+        req,
+        res,
+        'You can only edit orders that were added by you.',
         403
       );
     }
@@ -551,7 +569,15 @@ async function handleOrders(req: IncomingMessage, res: ServerResponse, url: URL)
       return sendError(
         req,
         res,
-        'This order has already been placed by Admin and cannot be deleted by staff.',
+        'This order has already been submitted to SteadFast by Admin and cannot be deleted by staff.',
+        403
+      );
+    }
+    if (user.role !== 'admin' && existing.createdBy !== user._id) {
+      return sendError(
+        req,
+        res,
+        'You can only delete orders that were added by you.',
         403
       );
     }
@@ -674,6 +700,18 @@ async function handleSettings(req: IncomingMessage, res: ServerResponse) {
       ) as LineFieldKey[];
       if (filtered.length >= 4) {
         patch.lineByLineOrder = filtered;
+      }
+    }
+    if (Array.isArray(body.requiredOrderFields)) {
+      const filtered = Array.from(
+        new Set(
+          body.requiredOrderFields.filter((f: any) =>
+            VALID_REQUIRED_FIELDS.includes(f)
+          ) as RequiredOrderFieldKey[]
+        )
+      );
+      if (filtered.length > 0) {
+        patch.requiredOrderFields = filtered;
       }
     }
     if (typeof body.autoCalculateCodFromProducts === 'boolean') {

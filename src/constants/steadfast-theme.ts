@@ -351,3 +351,33 @@ export function formatBDT(amount: number | string | undefined | null): string {
   if (Number.isNaN(num)) return '৳0';
   return `৳${num.toLocaleString('en-BD', { maximumFractionDigits: 2 })}`;
 }
+
+export function formatRelativeTime(isoDate: string | null | undefined, nowMs = Date.now()): string {
+  if (!isoDate) return '';
+  const ts = new Date(isoDate).getTime();
+  if (Number.isNaN(ts)) return '';
+
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 45) return 'Just now';
+
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) {
+    return diffMin === 1 ? '1 minute ago' : `${diffMin} minutes ago`;
+  }
+
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) {
+    return diffHr === 1 ? '1 hour ago' : `${diffHr} hours ago`;
+  }
+
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay === 1) return 'Yesterday';
+  if (diffDay < 7) return `${diffDay} days ago`;
+
+  const diffWeek = Math.floor(diffDay / 7);
+  if (diffWeek < 5) {
+    return diffWeek === 1 ? '1 week ago' : `${diffWeek} weeks ago`;
+  }
+
+  return new Date(ts).toLocaleDateString();
+}

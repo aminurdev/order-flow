@@ -1,15 +1,69 @@
-import { LineFieldKey, OrderProductItem, Product } from '@/types/models';
+import {
+  LineFieldKey,
+  OrderProductItem,
+  Product,
+  RequiredOrderFieldKey,
+} from '@/types/models';
+
+export const DEFAULT_REQUIRED_ORDER_FIELDS: RequiredOrderFieldKey[] = [
+  'recipient_name',
+  'recipient_phone',
+  'recipient_address',
+];
+
+export const REQUIRED_FIELD_META: {
+  key: RequiredOrderFieldKey;
+  label: string;
+  hint: string;
+  core?: boolean;
+}[] = [
+  {
+    key: 'recipient_name',
+    label: 'Customer Name',
+    hint: 'Recipient full name (required by courier)',
+    core: true,
+  },
+  {
+    key: 'recipient_phone',
+    label: 'Phone Number',
+    hint: '11-digit BD mobile starting with 01',
+    core: true,
+  },
+  {
+    key: 'recipient_address',
+    label: 'Delivery Address',
+    hint: 'House, road, area & city',
+    core: true,
+  },
+  {
+    key: 'cod_amount',
+    label: 'COD Amount (৳)',
+    hint: 'Must include cash-on-delivery amount',
+  },
+  {
+    key: 'product',
+    label: 'Product / Item',
+    hint: 'Must include a product name or catalog item',
+  },
+  {
+    key: 'note',
+    label: 'Delivery Note',
+    hint: 'Must include a delivery instruction or note',
+  },
+];
 
 export interface ParsedOrderDraft {
   recipient_name: string;
   recipient_phone: string;
   recipient_address: string;
   cod_amount: number;
+  hasExplicitCod: boolean;
   manualProductText: string;
   matchedProducts: OrderProductItem[];
   note: string;
   invoice?: string;
   rawBlock: string;
+  missingFields: string[];
   warnings: string[];
   isValid: boolean;
 }
@@ -42,13 +96,19 @@ export function extractPhone(raw: string): string | null {
 
 export function extractCodAmount(raw: string): number | null {
   const normalized = toEnglishDigits(raw).replace(/,/g, '');
-  // Avoid matching phone numbers
   if (extractPhone(normalized)) {
-    const withoutPhone = normalized.replace(/(?:\+?88)?\s*01[3-9][\s\-]?\d{2,4}[\s\-]?\d{4,6}/g, '');
-    const m = withoutPhone.match(/(?:৳|tk|bdt|taka)?\s*(\d+(?:\.\d{1,2})?)\s*(?:tk|bdt|taka|৳)?/i);
+    const withoutPhone = normalized.replace(
+      /(?:\+?88)?\s*01[3-9][\s\-]?\d{2,4}[\s\-]?\d{4,6}/g,
+      ''
+    );
+    const m = withoutPhone.match(
+      /(?:৳|tk|bdt|taka)?\s*(\d+(?:\.\d{1,2})?)\s*(?:tk|bdt|taka|৳)?/i
+    );
     return m ? Number(m[1]) : null;
   }
-  const m = normalized.match(/(?:৳|tk|bdt|taka)?\s*(\d+(?:\.\d{1,2})?)\s*(?:tk|bdt|taka|৳)?/i);
+  const m = normalized.match(
+    /(?:৳|tk|bdt|taka)?\s*(\d+(?:\.\d{1,2})?)\s*(?:tk|bdt|taka|৳)?/i
+  );
   if (!m) return null;
   const val = Number(m[1]);
   return Number.isFinite(val) && val >= 0 ? val : null;
@@ -72,7 +132,11 @@ function detectLabel(line: string): { key: string; value: string } | null {
   if (['name', 'customer', 'recipient', 'নাম'].includes(rawKey)) {
     return { key: 'recipient_name', value };
   }
-  if (['phone', 'mobile', 'cell', 'contact', 'call', 'ফোন', 'মোবাইল', 'নাম্বার'].includes(rawKey)) {
+  if (
+    ['phone', 'mobile', 'cell', 'contact', 'call', 'ফোন', 'মোবাইল', 'নাম্বার'].includes(
+      rawKey
+    )
+  ) {
     return { key: 'recipient_phone', value };
   }
   if (['address', 'addr', 'location', 'ঠিকানা'].includes(rawKey)) {
@@ -123,6 +187,179 @@ export function generateInvoiceId(prefix = 'ORD'): string {
   return `${cleanPrefix}-${yy}${mm}${dd}-${rand}`;
 }
 
+/**
+ * Splits raw pasted text cleanly into order blocks while eliminating giant
+ * whitespace gaps that commonly appear in copied WhatsApp/Messenger messages.
+ */
+function splitIntoOrderBlocks(rawText: string): string[] {
+  const cleaned = rawText
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\r\n?/g, '\n');
+
+  // 1. Respect explicit `---` separators first
+  const explicitSections = cleaned
+    .split(/\n[ \t]*-{3,}[ \t]*\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const finalBlocks: string[] = [];
+
+  for (const section of explicitSections) {
+    const rawChunks = section
+      .split(/\n[ \t]*\n+/)
+      .map((chunk) =>
+        chunk
+          .split('\n')
+          .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+          .filter(Boolean)
+          .join('\n')
+      )
+      .filter(Boolean);
+
+    if (rawChunks.length <= 1) {
+      if (rawChunks[0]) finalBlocks.push(rawChunks[0]);
+      continue;
+    }
+
+    // Count how many blank-line chunks actually contain a phone number
+    const chunksWithPhone = rawChunks.filter((c) => extractPhone(c) !== null).length;
+
+    // If 0 or 1 chunk has a phone number, those blank lines were just extra whitespace inside ONE order!
+    if (chunksWithPhone <= 1) {
+      finalBlocks.push(rawChunks.join('\n'));
+      continue;
+    }
+
+    // Multiple orders separated by blank lines: merge any stray single-line chunk (no phone)
+    // into its adjacent order block so stray blank lines don't create bogus empty orders.
+    const merged: string[] = [];
+    let pendingPrefix: string[] = [];
+
+    for (const chunk of rawChunks) {
+      const hasPhone = extractPhone(chunk) !== null;
+      const lineCount = chunk.split('\n').length;
+
+      if (!hasPhone && lineCount === 1) {
+        if (merged.length === 0) {
+          pendingPrefix.push(chunk);
+        } else {
+          // If it looks like a name label, attach to next order; otherwise append to previous order
+          const labeled = detectLabel(chunk);
+          if (labeled?.key === 'recipient_name') {
+            pendingPrefix.push(chunk);
+          } else {
+            merged[merged.length - 1] = `${merged[merged.length - 1]}\n${chunk}`;
+          }
+        }
+      } else {
+        if (pendingPrefix.length > 0) {
+          merged.push([...pendingPrefix, chunk].join('\n'));
+          pendingPrefix = [];
+        } else {
+          merged.push(chunk);
+        }
+      }
+    }
+
+    if (pendingPrefix.length > 0) {
+      if (merged.length > 0) {
+        merged[merged.length - 1] = `${merged[merged.length - 1]}\n${pendingPrefix.join('\n')}`;
+      } else {
+        merged.push(pendingPrefix.join('\n'));
+      }
+    }
+
+    finalBlocks.push(...merged);
+  }
+
+  return finalBlocks;
+}
+
+/**
+ * Cleans clipboard text before inserting into the Quick Paste box:
+ * trims every line, removes invisible characters and big whitespace gaps,
+ * and separates multiple orders cleanly with a compact `---` divider.
+ */
+export function normalizePastedText(raw: string): string {
+  const blocks = splitIntoOrderBlocks(raw);
+  if (blocks.length === 0) return '';
+  return blocks.join('\n---\n');
+}
+
+export function validateOrderFields(
+  fields: {
+    recipient_name: string;
+    recipient_phone: string;
+    recipient_address: string;
+    cod_amount: number;
+    hasExplicitCod?: boolean;
+    productsCount?: number;
+    manualProductText?: string;
+    note?: string;
+  },
+  requiredFields: RequiredOrderFieldKey[] = DEFAULT_REQUIRED_ORDER_FIELDS
+): { missingFields: string[]; warnings: string[]; isValid: boolean } {
+  const req = new Set<RequiredOrderFieldKey>(
+    requiredFields.length > 0 ? requiredFields : DEFAULT_REQUIRED_ORDER_FIELDS
+  );
+
+  const missingFields: string[] = [];
+  const warnings: string[] = [];
+
+  const name = fields.recipient_name.trim();
+  const phone = fields.recipient_phone.trim();
+  const address = fields.recipient_address.trim();
+  const cod = Number(fields.cod_amount);
+  const hasProducts =
+    (fields.productsCount ?? 0) > 0 || Boolean(fields.manualProductText?.trim());
+  const hasNote = Boolean(fields.note?.trim());
+
+  if (req.has('recipient_name') && !name) {
+    missingFields.push('Customer Name');
+  } else if (name.length > 100) {
+    warnings.push('Customer Name exceeds 100 characters');
+  }
+
+  if (req.has('recipient_phone')) {
+    if (!phone) {
+      missingFields.push('Phone Number');
+    } else if (!/^01\d{9}$/.test(phone)) {
+      warnings.push('Phone Number must be 11 digits starting with 01');
+    }
+  } else if (phone && !/^01\d{9}$/.test(phone)) {
+    warnings.push('Phone Number must be 11 digits starting with 01');
+  }
+
+  if (req.has('recipient_address') && !address) {
+    missingFields.push('Delivery Address');
+  } else if (address.length > 490) {
+    warnings.push('Delivery Address exceeds 490 characters');
+  }
+
+  if (Number.isNaN(cod) || cod < 0 || cod > 1_000_000) {
+    warnings.push('COD Amount must be between 0 and 1,000,000');
+  } else if (req.has('cod_amount') && fields.hasExplicitCod === false && cod <= 0) {
+    missingFields.push('COD Amount');
+  } else if (req.has('cod_amount') && cod <= 0) {
+    missingFields.push('COD Amount');
+  }
+
+  if (req.has('product') && !hasProducts) {
+    missingFields.push('Product / Item');
+  }
+
+  if (req.has('note') && !hasNote) {
+    missingFields.push('Delivery Note');
+  }
+
+  return {
+    missingFields,
+    warnings,
+    isValid: missingFields.length === 0 && warnings.length === 0,
+  };
+}
+
 export function parseSingleBlock(
   block: string,
   lineOrder: LineFieldKey[] = [
@@ -132,11 +369,12 @@ export function parseSingleBlock(
     'cod_amount',
     'product_or_note',
   ],
-  catalog: Product[] = []
+  catalog: Product[] = [],
+  requiredFields: RequiredOrderFieldKey[] = DEFAULT_REQUIRED_ORDER_FIELDS
 ): ParsedOrderDraft {
   const lines = block
     .split(/\r?\n/)
-    .map((l) => l.trim())
+    .map((l) => l.replace(/[ \t]+/g, ' ').trim())
     .filter(Boolean);
 
   let recipient_name = '';
@@ -158,7 +396,9 @@ export function parseSingleBlock(
           recipient_name = labeled.value;
           break;
         case 'recipient_phone':
-          recipient_phone = extractPhone(labeled.value) || toEnglishDigits(labeled.value).replace(/\D/g, '');
+          recipient_phone =
+            extractPhone(labeled.value) ||
+            toEnglishDigits(labeled.value).replace(/\D/g, '');
           break;
         case 'recipient_address':
           recipient_address = recipient_address
@@ -194,7 +434,6 @@ export function parseSingleBlock(
       const phone = extractPhone(line);
       if (phone) {
         recipient_phone = phone;
-        // If there is leftover text on the same line (e.g. "John Smith 01712345678"), preserve it
         const leftover = toEnglishDigits(line)
           .replace(/(?:\+?88)?\s*01[3-9][\s\-]?\d{2,4}[\s\-]?\d{4,6}/g, '')
           .replace(/^[,|\-–—\s]+|[,|\-–—\s]+$/g, '')
@@ -255,55 +494,53 @@ export function parseSingleBlock(
     catalog
   );
 
-  // If COD wasn't given but products matched, suggest product sum
+  const hasExplicitCod = cod_amount !== null;
   const finalCod =
     cod_amount !== null
       ? cod_amount
       : matchedProducts.reduce((sum, p) => sum + p.price * p.quantity, 0);
 
-  const warnings: string[] = [];
-  if (!recipient_name.trim()) warnings.push('Missing recipient name');
-  if (recipient_name.length > 100) warnings.push('Name exceeds 100 chars');
-  if (!/^01\d{9}$/.test(recipient_phone)) warnings.push('Phone must be 11 digits starting with 01');
-  if (!recipient_address.trim()) warnings.push('Missing delivery address');
-  if (recipient_address.length > 490) warnings.push('Address exceeds 490 chars');
-  if (finalCod < 0 || finalCod > 1_000_000) warnings.push('COD must be 0–1,000,000');
+  const validation = validateOrderFields(
+    {
+      recipient_name,
+      recipient_phone,
+      recipient_address,
+      cod_amount: finalCod,
+      hasExplicitCod: hasExplicitCod || matchedProducts.length > 0,
+      productsCount: matchedProducts.length,
+      manualProductText,
+      note,
+    },
+    requiredFields
+  );
 
   return {
     recipient_name: recipient_name.trim(),
     recipient_phone,
     recipient_address: recipient_address.trim(),
     cod_amount: finalCod,
+    hasExplicitCod,
     manualProductText: manualProductText.trim(),
     matchedProducts,
     note: note.trim(),
     invoice,
     rawBlock: block,
-    warnings,
-    isValid:
-      Boolean(recipient_name.trim()) &&
-      /^01\d{9}$/.test(recipient_phone) &&
-      Boolean(recipient_address.trim()) &&
-      finalCod >= 0 &&
-      finalCod <= 1_000_000,
+    missingFields: validation.missingFields,
+    warnings: validation.warnings,
+    isValid: validation.isValid,
   };
 }
 
 /**
- * Parses one or multiple pasted orders separated by blank lines or '---'.
+ * Parses one or multiple pasted orders separated cleanly without whitespace bloat.
  */
 export function parseLineByLineOrders(
   rawText: string,
   lineOrder?: LineFieldKey[],
-  catalog: Product[] = []
+  catalog: Product[] = [],
+  requiredFields: RequiredOrderFieldKey[] = DEFAULT_REQUIRED_ORDER_FIELDS
 ): ParsedOrderDraft[] {
-  const trimmed = rawText.trim();
-  if (!trimmed) return [];
-
-  const blocks = trimmed
-    .split(/\r?\n\s*(?:---+|\r?\n)\s*/)
-    .map((b) => b.trim())
-    .filter(Boolean);
-
-  return blocks.map((b) => parseSingleBlock(b, lineOrder, catalog));
+  const blocks = splitIntoOrderBlocks(rawText);
+  if (blocks.length === 0) return [];
+  return blocks.map((b) => parseSingleBlock(b, lineOrder, catalog, requiredFields));
 }

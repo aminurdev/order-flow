@@ -29,7 +29,12 @@ import {
   LineFieldKey,
   OrderInputMode,
   ProductInputMode,
+  RequiredOrderFieldKey,
 } from '@/types/models';
+import {
+  DEFAULT_REQUIRED_ORDER_FIELDS,
+  REQUIRED_FIELD_META,
+} from '@/utils/order-parser';
 
 const LINE_FIELD_LABELS: Record<LineFieldKey, string> = {
   recipient_name: 'Customer Name',
@@ -66,6 +71,11 @@ export default function SettingsScreen() {
     settings.productInputMode
   );
   const [lineOrder, setLineOrder] = useState<LineFieldKey[]>(settings.lineByLineOrder);
+  const [requiredFields, setRequiredFields] = useState<RequiredOrderFieldKey[]>(
+    settings.requiredOrderFields && settings.requiredOrderFields.length > 0
+      ? settings.requiredOrderFields
+      : DEFAULT_REQUIRED_ORDER_FIELDS
+  );
   const [autoCalcCod, setAutoCalcCod] = useState<boolean>(
     settings.autoCalculateCodFromProducts
   );
@@ -94,6 +104,11 @@ export default function SettingsScreen() {
     setDefaultMode(settings.defaultOrderInputMode);
     setProductMode(settings.productInputMode);
     setLineOrder(settings.lineByLineOrder);
+    setRequiredFields(
+      settings.requiredOrderFields && settings.requiredOrderFields.length > 0
+        ? settings.requiredOrderFields
+        : DEFAULT_REQUIRED_ORDER_FIELDS
+    );
     setAutoCalcCod(settings.autoCalculateCodFromProducts);
     if (isAdmin) {
       setApiKey(settings.steadfastApiKey || '');
@@ -179,6 +194,21 @@ export default function SettingsScreen() {
     setLineOrder(copy);
   };
 
+  const toggleRequiredField = (key: RequiredOrderFieldKey) => {
+    triggerHaptic('selection');
+    setRequiredFields((prev) => {
+      const exists = prev.includes(key);
+      if (exists) {
+        if (prev.length <= 1) {
+          showToast('At least one field must be required', 'info');
+          return prev;
+        }
+        return prev.filter((k) => k !== key);
+      }
+      return [...prev, key];
+    });
+  };
+
   const handleSaveFormPrefs = async () => {
     setSaving(true);
     try {
@@ -186,6 +216,7 @@ export default function SettingsScreen() {
         defaultOrderInputMode: defaultMode,
         productInputMode: productMode,
         lineByLineOrder: lineOrder,
+        requiredOrderFields: requiredFields,
         autoCalculateCodFromProducts: autoCalcCod,
       });
       triggerHaptic('success');
@@ -414,7 +445,25 @@ export default function SettingsScreen() {
           />
         </View>
 
-        <Text style={[styles.fieldLbl, { marginTop: 8 }]}>
+        <Text style={[styles.fieldLbl, { marginTop: 14 }]}>
+          Required Fields (blocks incomplete orders)
+        </Text>
+        <View style={styles.chipRow}>
+          {REQUIRED_FIELD_META.map((field) => {
+            const active = requiredFields.includes(field.key);
+            return (
+              <SChip
+                key={field.key}
+                label={field.label}
+                icon={active ? 'check-circle' : 'radio-button-unchecked'}
+                selected={active}
+                onPress={() => toggleRequiredField(field.key)}
+              />
+            );
+          })}
+        </View>
+
+        <Text style={[styles.fieldLbl, { marginTop: 14 }]}>
           Line-by-Line Paste Order
         </Text>
         <View style={styles.lineList}>
