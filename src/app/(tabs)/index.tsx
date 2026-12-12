@@ -20,7 +20,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   SButton,
   SEmptyState,
-  SFilterPill,
   SInlineError,
   SModalSheet,
   SPressableScale,
@@ -40,23 +39,7 @@ import { useApp } from '@/context/AppContext';
 import { api } from '@/services/api';
 import { Order } from '@/types/models';
 
-type FilterTab = 'all' | 'pending' | 'in_transit' | 'delivered' | 'cancelled';
-type SortMode = 'newest' | 'cod_desc' | 'pending_first';
-
-const CANCELLED_STATUSES = new Set([
-  'cancelled',
-  'cancelled_approval_pending',
-  'cancelled_return_proccessing',
-  'cancelled_return_rider_assigned',
-  'cancelled_return_received',
-]);
-
-const DELIVERED_STATUSES = new Set([
-  'delivered',
-  'delivered_approval_pending',
-  'partial_delivered',
-  'partial_delivered_approval_pending',
-]);
+type SortMode = 'newest' | 'cod_desc';
 
 interface OrderCardProps {
   item: Order;
@@ -424,7 +407,6 @@ export default function OrdersScreen() {
   } = useApp();
 
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<FilterTab>('all');
   const [sortMode, setSortMode] = useState<SortMode>('newest');
   const [nowTick, setNowTick] = useState(() => Date.now());
 
@@ -455,58 +437,35 @@ export default function OrdersScreen() {
 
   const stats = useMemo(() => {
     let pending = 0;
-    let inTransit = 0;
-    let delivered = 0;
-    let cancelled = 0;
+    let placed = 0;
     let pendingCod = 0;
 
     for (const o of orders) {
       if (o.status === 'pending') {
         pending++;
         pendingCod += Number(o.cod_amount || 0);
-      } else {
-        const ds = o.delivery_status || 'in_review';
-        if (DELIVERED_STATUSES.has(ds)) delivered++;
-        else if (CANCELLED_STATUSES.has(ds)) cancelled++;
-        else inTransit++;
+      } else if (o.status === 'placed') {
+        placed++;
       }
     }
     return {
-      all: orders.length,
       pending,
-      inTransit,
-      delivered,
-      cancelled,
+      placed,
       pendingCod,
     };
   }, [orders]);
 
+  // Home page shows ONLY pending orders; In Transit, Delivered & Cancelled live in Courier tab
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = orders.filter((o) => {
-      if (filter === 'pending' && o.status !== 'pending') return false;
-      if (filter === 'in_transit') {
-        if (o.status !== 'placed') return false;
-        const ds = o.delivery_status || 'in_review';
-        if (DELIVERED_STATUSES.has(ds) || CANCELLED_STATUSES.has(ds)) return false;
-      }
-      if (filter === 'delivered') {
-        if (o.status !== 'placed') return false;
-        if (!DELIVERED_STATUSES.has(o.delivery_status || '')) return false;
-      }
-      if (filter === 'cancelled') {
-        if (o.status !== 'placed') return false;
-        if (!CANCELLED_STATUSES.has(o.delivery_status || '')) return false;
-      }
+      if (o.status !== 'pending') return false;
       if (!q) return true;
       const prodNames = o.products.map((p) => p.name.toLowerCase()).join(' ');
       return (
         o.recipient_name.toLowerCase().includes(q) ||
         o.recipient_phone.includes(q) ||
         o.recipient_address.toLowerCase().includes(q) ||
-        o.invoice.toLowerCase().includes(q) ||
-        (o.tracking_code || '').toLowerCase().includes(q) ||
-        String(o.consignment_id || '').includes(q) ||
         (o.manualProductText || '').toLowerCase().includes(q) ||
         prodNames.includes(q) ||
         (o.createdByName || '').toLowerCase().includes(q)
@@ -516,14 +475,8 @@ export default function OrdersScreen() {
     if (sortMode === 'cod_desc') {
       return [...list].sort((a, b) => Number(b.cod_amount) - Number(a.cod_amount));
     }
-    if (sortMode === 'pending_first') {
-      return [...list].sort((a, b) => {
-        if (a.status === b.status) return 0;
-        return a.status === 'pending' ? -1 : 1;
-      });
-    }
     return list;
-  }, [orders, filter, search, sortMode]);
+  }, [orders, search, sortMode]);
 
   const pendingVisibleIds = useMemo(
     () => filtered.filter((o) => o.status === 'pending').map((o) => o._id),
@@ -668,13 +621,7 @@ export default function OrdersScreen() {
 
   const cycleSort = () => {
     triggerHaptic('selection');
-    setSortMode((prev) =>
-      prev === 'newest'
-        ? 'pending_first'
-        : prev === 'pending_first'
-        ? 'cod_desc'
-        : 'newest'
-    );
+    setSortMode((prev) => (prev === 'newest' ? 'cod_desc' : 'newest'));
   };
 
   const handleBulkPlace = async () => {
@@ -736,19 +683,13 @@ export default function OrdersScreen() {
       if (isAdmin && order.status === 'pending') {
         triggerHaptic('medium');
         setBulkMode(true);
-        setFilter('pending');
         toggleSelect(order._id);
       }
     },
     [isAdmin, toggleSelect]
   );
 
-  const sortLabel =
-    sortMode === 'newest'
-      ? 'Newest'
-      : sortMode === 'pending_first'
-      ? 'Pending First'
-      : 'Highest COD';
+  const sortLabel = sortMode === 'newest' ? 'Newest' : 'Highest COD';
 
   const renderHeader = () => (
     <View style={styles.listHeaderWrap}>
@@ -791,9 +732,9 @@ export default function OrdersScreen() {
               <MaterialIcons name="local-shipping" size={20} color="#FFFFFF" />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.balanceTitle}>Today&apos;s Order Queue</Text>
+              <Text style={styles.balanceTitle}>Pending Orders</Text>
               <Text style={styles.balanceSub}>
-                {stats.pending} pending · {stats.inTransit} in transit · {stats.delivered} delivered
+                {stats.pending} pending · {formatBDT(stats.pendingCod)}
               </Text>
             </View>
           </View>
@@ -885,7 +826,6 @@ export default function OrdersScreen() {
                   setSelectedIds([]);
                 } else {
                   setBulkMode(true);
-                  setFilter('pending');
                 }
               }}
             >
@@ -927,12 +867,12 @@ export default function OrdersScreen() {
         </View>
       ) : null}
 
-      {/* SteadFast Search Bar (matching 7.webp) */}
+      {/* Search Bar */}
       <View style={styles.searchBar}>
         <TextInput
           value={search}
           onChangeText={setSearch}
-          placeholder="Search CN#, phone, name or invoice…"
+          placeholder="Search name, phone or address…"
           placeholderTextColor={SteadfastTheme.muted}
           style={styles.searchInput}
           returnKeyType="search"
@@ -951,48 +891,10 @@ export default function OrdersScreen() {
         </View>
       </View>
 
-      {/* Filter Pills with Count Badges + Sort Row */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.filterRow}
-      >
-        <SFilterPill
-          label="All"
-          count={stats.all}
-          selected={filter === 'all'}
-          onPress={() => setFilter('all')}
-        />
-        <SFilterPill
-          label="Pending"
-          count={stats.pending}
-          selected={filter === 'pending'}
-          onPress={() => setFilter('pending')}
-        />
-        <SFilterPill
-          label="In Transit"
-          count={stats.inTransit}
-          selected={filter === 'in_transit'}
-          onPress={() => setFilter('in_transit')}
-        />
-        <SFilterPill
-          label="Delivered"
-          count={stats.delivered}
-          selected={filter === 'delivered'}
-          onPress={() => setFilter('delivered')}
-        />
-        <SFilterPill
-          label="Cancelled"
-          count={stats.cancelled}
-          selected={filter === 'cancelled'}
-          onPress={() => setFilter('cancelled')}
-        />
-      </ScrollView>
-
       {/* Sub-bar: Result Count + One-Tap Sort */}
       <View style={styles.subControlRow}>
         <Text style={[styles.resultCountText, SteadfastTheme.tabularNums]}>
-          {filtered.length} {filtered.length === 1 ? 'order' : 'orders'}
+          {filtered.length} pending {filtered.length === 1 ? 'order' : 'orders'}
         </Text>
         <Pressable
           onPress={cycleSort}
@@ -1146,14 +1048,12 @@ export default function OrdersScreen() {
             }
             ListEmptyComponent={
               <SEmptyState
-                icon={search ? 'search-off' : 'local-shipping'}
-                title={search ? 'No matching orders' : 'No orders in this view'}
+                icon={search ? 'search-off' : 'inbox'}
+                title={search ? 'No matching orders' : 'No pending orders'}
                 subtitle={
                   search
                     ? 'Try a different phone number or customer name.'
-                    : filter !== 'all'
-                    ? 'Switch back to All orders or create a new order.'
-                    : 'Tap the + button below to add your first order.'
+                    : 'Tap the + button below to add orders, or check Courier for shipped parcels.'
                 }
                 action={
                   search ? (
@@ -1163,16 +1063,9 @@ export default function OrdersScreen() {
                       compact
                       onPress={() => setSearch('')}
                     />
-                  ) : filter !== 'all' ? (
-                    <SButton
-                      label="Show All Orders"
-                      variant="mint"
-                      compact
-                      onPress={() => setFilter('all')}
-                    />
                   ) : (
                     <SButton
-                      label="Create First Order"
+                      label="Add Order"
                       icon="add"
                       onPress={() => router.push('/(tabs)/create')}
                     />

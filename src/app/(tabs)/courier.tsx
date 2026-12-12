@@ -1,8 +1,12 @@
 import { MaterialIcons } from '@expo/vector-icons';
-import React, { useState } from 'react';
+import * as Clipboard from 'expo-clipboard';
+import { router } from 'expo-router';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Linking,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -13,6 +17,7 @@ import {
   FraudBadgeCard,
   SButton,
   SCard,
+  SEmptyState,
   SFilterPill,
   SHeader,
   SSegmentedControl,
@@ -21,6 +26,7 @@ import {
 } from '@/components/steadfast-ui';
 import {
   formatBDT,
+  formatRelativeTime,
   getDeliveryStatusMeta,
   SteadfastTheme,
 } from '@/constants/steadfast-theme';
@@ -28,6 +34,7 @@ import { useApp } from '@/context/AppContext';
 import { api } from '@/services/api';
 import {
   FraudCheckResult,
+  Order,
   SteadFastDeliveryStatus,
   SteadFastParcelStates,
   SteadFastPayment,
@@ -36,21 +43,121 @@ import {
 } from '@/types/models';
 import { toEnglishDigits } from '@/utils/order-parser';
 
-type HubTab = 'tools' | 'overview' | 'payouts';
+type HubTab = 'parcels' | 'tools' | 'overview' | 'payouts';
+type ParcelFilter = 'in_transit' | 'delivered' | 'cancelled' | 'all';
+
+const CANCELLED_STATUSES = new Set([
+  'cancelled',
+  'cancelled_approval_pending',
+  'cancelled_return_proccessing',
+  'cancelled_return_rider_assigned',
+  'cancelled_return_received',
+]);
+
+const DELIVERED_STATUSES = new Set([
+  'delivered',
+  'delivered_approval_pending',
+  'partial_delivered',
+  'partial_delivered_approval_pending',
+]);
 
 export default function SteadFastScreen() {
   const {
+    user,
     isAdmin,
+    orders,
+    loadingOrders,
     settings,
     steadfastBalance,
     loadingBalance,
     refreshBalance,
+    refreshOrders,
     upsertOrdersCache,
     syncNow,
     showToast,
   } = useApp();
 
-  const [tab, setTab] = useState<HubTab>('tools');
+  const [tab, setTab] = useState<HubTab>('parcels');
+  const [parcelFilter, setParcelFilter] = useState<ParcelFilter>('in_transit');
+  const [parcelSearch, setParcelSearch] = useState('');
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    const t = setInterval(() => setNowTick(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+
+  const parcelCounts = useMemo(() => {
+    let inTransit = 0;
+    let delivered = 0;
+    let cancelled = 0;
+    let total = 0;
+
+    for (const o of orders) {
+      if (o.status !== 'placed') continue;
+      total++;
+      const ds = o.delivery_status || 'in_review';
+      if (DELIVERED_STATUSES.has(ds)) delivered++;
+      else if (CANCELLED_STATUSES.has(ds)) cancelled++;
+      else inTransit++;
+    }
+    return { all: total, inTransit, delivered, cancelled };
+  }, [orders]);
+
+  const filteredParcels = useMemo(() => {
+    const q = parcelSearch.trim().toLowerCase();
+    return orders.filter((o) => {
+      if (o.status !== 'placed') return false;
+      const ds = o.delivery_status || 'in_review';
+      if (parcelFilter === 'in_transit') {
+        if (DELIVERED_STATUSES.has(ds) || CANCELLED_STATUSES.has(ds)) return false;
+      } else if (parcelFilter === 'delivered') {
+        if (!DELIVERED_STATUSES.has(ds)) return false;
+      } else if (parcelFilter === 'cancelled') {
+        if (!CANCELLED_STATUSES.has(ds)) return false;
+      }
+      if (!q) return true;
+      const prodNames = o.products.map((p) => p.name.toLowerCase()).join(' ');
+      return (
+        o.recipient_name.toLowerCase().includes(q) ||
+        o.recipient_phone.includes(q) ||
+        o.recipient_address.toLowerCase().includes(q) ||
+        (o.tracking_code || '').toLowerCase().includes(q) ||
+        String(o.consignment_id || '').includes(q) ||
+        (o.manualProductText || '').toLowerCase().includes(q) ||
+        prodNames.includes(q) ||
+        (o.createdByName || '').toLowerCase().includes(q)
+      );
+    });
+  }, [orders, parcelFilter, parcelSearch]);
+
+  const handleCopy = async (value: string, label: string) => {
+    await Clipboard.setStringAsync(value).catch(() => {});
+    triggerHaptic('light');
+    showToast(`${label} copied`, 'info');
+  };
+
+  const handleRefreshParcelStatus = async (order: Order) => {
+    if (!order.consignment_id && !order.tracking_code) return;
+    setBusyOrderId(order._id);
+    try {
+      const res = await api.steadfastCheckStatus({
+        type: order.consignment_id ? 'cid_with_return' : 'trackingCode',
+        value: String(order.consignment_id || order.tracking_code),
+        orderId: order._id,
+      });
+      if (res.order) {
+        await upsertOrdersCache([res.order]);
+      }
+      triggerHaptic('success');
+      showToast(`Status: ${getDeliveryStatusMeta(res.delivery_status).label}`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not refresh status', 'error');
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
 
   const [pinging, setPinging] = useState(false);
   const [pingInfo, setPingInfo] = useState<string | null>(null);
@@ -218,21 +325,289 @@ export default function SteadFastScreen() {
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={styles.scroll}
           keyboardShouldPersistTaps="handled"
-        >
-          {isAdmin ? (
-            <SSegmentedControl<HubTab>
-              value={tab}
-              onChange={handleSwitchTab}
-              options={[
-                { key: 'tools', label: 'Risk & Track' },
-                { key: 'overview', label: 'Analytics' },
-                { key: 'payouts', label: 'Payouts' },
-              ]}
-              style={{ marginBottom: 14 }}
+          refreshControl={
+            <RefreshControl
+              refreshing={loadingOrders}
+              onRefresh={refreshOrders}
+              tintColor={SteadfastTheme.primary}
+              colors={[SteadfastTheme.primary]}
             />
-          ) : null}
+          }
+        >
+          <SSegmentedControl<HubTab>
+            value={tab}
+            onChange={handleSwitchTab}
+            options={
+              isAdmin
+                ? [
+                    { key: 'parcels', label: 'Orders' },
+                    { key: 'tools', label: 'Tools' },
+                    { key: 'overview', label: 'Stats' },
+                    { key: 'payouts', label: 'Payouts' },
+                  ]
+                : [
+                    { key: 'parcels', label: 'Courier Orders' },
+                    { key: 'tools', label: 'Risk & Track' },
+                  ]
+            }
+            style={{ marginBottom: 14 }}
+          />
 
-          {tab === 'tools' ? (
+          {tab === 'parcels' ? (
+            <View style={{ gap: 12 }}>
+              {/* Search + Sync Strip */}
+              <View style={styles.parcelSearchRow}>
+                <View style={styles.parcelSearchBox}>
+                  <MaterialIcons name="search" size={18} color={SteadfastTheme.muted} />
+                  <TextInput
+                    value={parcelSearch}
+                    onChangeText={setParcelSearch}
+                    placeholder="Search name, phone or tracking…"
+                    placeholderTextColor={SteadfastTheme.muted}
+                    style={styles.parcelSearchInput}
+                  />
+                  {parcelSearch ? (
+                    <Pressable onPress={() => setParcelSearch('')} hitSlop={8}>
+                      <MaterialIcons name="close" size={16} color={SteadfastTheme.muted} />
+                    </Pressable>
+                  ) : null}
+                </View>
+                {isAdmin ? (
+                  <Pressable
+                    onPress={handleSyncAll}
+                    disabled={syncingAll}
+                    style={({ pressed }) => [
+                      styles.syncSquareBtn,
+                      pressed && { opacity: 0.8 },
+                    ]}
+                    accessibilityLabel="Sync courier statuses"
+                  >
+                    {syncingAll ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <MaterialIcons name="sync" size={20} color="#FFFFFF" />
+                    )}
+                  </Pressable>
+                ) : null}
+              </View>
+
+              {/* Courier Order Status Filter Pills: In Transit, Delivered, Cancelled, All */}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.parcelFilterRow}
+              >
+                <SFilterPill
+                  label="In Transit"
+                  count={parcelCounts.inTransit}
+                  selected={parcelFilter === 'in_transit'}
+                  onPress={() => setParcelFilter('in_transit')}
+                />
+                <SFilterPill
+                  label="Delivered"
+                  count={parcelCounts.delivered}
+                  selected={parcelFilter === 'delivered'}
+                  onPress={() => setParcelFilter('delivered')}
+                />
+                <SFilterPill
+                  label="Cancelled"
+                  count={parcelCounts.cancelled}
+                  selected={parcelFilter === 'cancelled'}
+                  onPress={() => setParcelFilter('cancelled')}
+                />
+                <SFilterPill
+                  label="All"
+                  count={parcelCounts.all}
+                  selected={parcelFilter === 'all'}
+                  onPress={() => setParcelFilter('all')}
+                />
+              </ScrollView>
+
+              {filteredParcels.length === 0 ? (
+                <SEmptyState
+                  icon={parcelSearch ? 'search-off' : 'local-shipping'}
+                  title={
+                    parcelSearch
+                      ? 'No matching parcels'
+                      : parcelFilter === 'in_transit'
+                      ? 'No parcels in transit'
+                      : parcelFilter === 'delivered'
+                      ? 'No delivered parcels yet'
+                      : parcelFilter === 'cancelled'
+                      ? 'No cancelled parcels'
+                      : 'No courier orders yet'
+                  }
+                  subtitle={
+                    parcelSearch
+                      ? 'Try a different phone, name, or tracking code.'
+                      : 'Orders sent to SteadFast will appear here.'
+                  }
+                  action={
+                    parcelSearch ? (
+                      <SButton
+                        label="Clear Search"
+                        variant="mint"
+                        compact
+                        onPress={() => setParcelSearch('')}
+                      />
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <View style={{ gap: 10 }}>
+                  {filteredParcels.map((item) => {
+                    const meta = getDeliveryStatusMeta(item.delivery_status || 'in_review');
+                    const isOwner = Boolean(user?._id && item.createdBy === user._id);
+                    const addedByLabel = isOwner ? 'You' : item.createdByName || 'Staff';
+                    const addedAgo = formatRelativeTime(item.createdAt, nowTick);
+                    const isBusy = busyOrderId === item._id;
+                    const itemSummary = [
+                      ...item.products.map((p) =>
+                        p.quantity > 1 ? `${p.name} ×${p.quantity}` : p.name
+                      ),
+                      item.manualProductText?.trim(),
+                    ]
+                      .filter(Boolean)
+                      .join(', ');
+
+                    return (
+                      <Pressable
+                        key={item._id}
+                        onPress={() => router.push(`/order/${item._id}`)}
+                        style={({ pressed }) => [
+                          styles.parcelCard,
+                          pressed && { backgroundColor: SteadfastTheme.surfaceSubtle },
+                        ]}
+                      >
+                        <View style={styles.parcelTop}>
+                          <View
+                            style={[
+                              styles.parcelIconTile,
+                              { backgroundColor: meta.bg, borderColor: meta.border },
+                            ]}
+                          >
+                            <MaterialIcons
+                              name={meta.icon as keyof typeof MaterialIcons.glyphMap}
+                              size={18}
+                              color={meta.color}
+                            />
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.parcelName} numberOfLines={1}>
+                              {item.recipient_name}
+                            </Text>
+                            <Text style={styles.parcelMeta} numberOfLines={1}>
+                              {addedByLabel}
+                              {addedAgo ? ` · ${addedAgo}` : ''}
+                            </Text>
+                          </View>
+                          <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                            <Text style={[styles.parcelCod, SteadfastTheme.tabularNums]}>
+                              {formatBDT(item.cod_amount)}
+                            </Text>
+                            <SStatusBadge
+                              label={meta.shortLabel}
+                              color={meta.color}
+                              bg={meta.bg}
+                              border={meta.border}
+                            />
+                          </View>
+                        </View>
+
+                        <View style={styles.parcelDetails}>
+                          <View style={styles.parcelDetailRow}>
+                            <MaterialIcons name="call" size={14} color={SteadfastTheme.primaryDark} />
+                            <Text style={[styles.parcelPhone, SteadfastTheme.tabularNums]}>
+                              {item.recipient_phone}
+                            </Text>
+                            <View style={{ flex: 1 }} />
+                            <Pressable
+                              onPress={(e) => {
+                                e.stopPropagation();
+                                Linking.openURL(`tel:${item.recipient_phone}`).catch(() => {});
+                              }}
+                              style={styles.parcelMiniBtn}
+                              hitSlop={6}
+                            >
+                              <MaterialIcons name="call" size={14} color={SteadfastTheme.primaryDark} />
+                            </Pressable>
+                            <Pressable
+                              onPress={(e) => {
+                                e.stopPropagation();
+                                handleCopy(item.recipient_phone, 'Phone');
+                              }}
+                              style={styles.parcelMiniNeutralBtn}
+                              hitSlop={6}
+                            >
+                              <MaterialIcons
+                                name="content-copy"
+                                size={13}
+                                color={SteadfastTheme.onSurfaceVariant}
+                              />
+                            </Pressable>
+                          </View>
+                          <Text style={styles.parcelAddr} numberOfLines={2}>
+                            {item.recipient_address}
+                          </Text>
+                          {itemSummary ? (
+                            <Text style={styles.parcelItems} numberOfLines={1}>
+                              {itemSummary}
+                            </Text>
+                          ) : null}
+                        </View>
+
+                        <View style={styles.parcelFooter}>
+                          <Pressable
+                            onPress={(e) => {
+                              e.stopPropagation();
+                              handleCopy(
+                                item.tracking_code || String(item.consignment_id || ''),
+                                'Tracking'
+                              );
+                            }}
+                            style={({ pressed }) => [
+                              styles.parcelFooterMint,
+                              pressed && { opacity: 0.78 },
+                            ]}
+                          >
+                            <MaterialIcons
+                              name="content-copy"
+                              size={14}
+                              color={SteadfastTheme.onPrimaryContainer}
+                            />
+                            <Text style={styles.parcelFooterMintText}>
+                              {item.tracking_code || (item.consignment_id ? `CN#${item.consignment_id}` : 'Copy Track')}
+                            </Text>
+                          </Pressable>
+
+                          <Pressable
+                            disabled={isBusy}
+                            onPress={(e) => {
+                              e.stopPropagation();
+                              handleRefreshParcelStatus(item);
+                            }}
+                            style={({ pressed }) => [
+                              styles.parcelFooterOutline,
+                              pressed && { opacity: 0.78 },
+                            ]}
+                          >
+                            {isBusy ? (
+                              <ActivityIndicator size="small" color={SteadfastTheme.primaryDark} />
+                            ) : (
+                              <MaterialIcons name="sync" size={14} color={SteadfastTheme.primaryDark} />
+                            )}
+                            <Text style={styles.parcelFooterOutlineText}>
+                              {isBusy ? 'Syncing…' : 'Refresh'}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
+            </View>
+          ) : tab === 'tools' ? (
             <View style={{ gap: 14 }}>
               {/* Deep Forest Emerald Wallet Card (matching 9.webp!) */}
               {isAdmin ? (
@@ -1065,5 +1440,159 @@ const styles = StyleSheet.create({
   twoCol: {
     flexDirection: 'row',
     gap: 10,
+  },
+
+  // Courier Parcels Tab (In Transit, Delivered, Cancelled)
+  parcelSearchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  parcelSearchBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: SteadfastTheme.surface,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outline,
+    borderRadius: SteadfastTheme.radius.md,
+    paddingHorizontal: 12,
+    height: 44,
+  },
+  parcelSearchInput: {
+    flex: 1,
+    fontSize: 14,
+    color: SteadfastTheme.onSurface,
+  },
+  syncSquareBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: SteadfastTheme.radius.md,
+    backgroundColor: SteadfastTheme.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  parcelFilterRow: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  parcelCard: {
+    backgroundColor: SteadfastTheme.surface,
+    borderRadius: SteadfastTheme.radius.lg,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outlineVariant,
+    padding: 13,
+    gap: 10,
+    boxShadow: SteadfastTheme.shadows.subtle,
+  },
+  parcelTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  parcelIconTile: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  parcelName: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: SteadfastTheme.onSurface,
+  },
+  parcelMeta: {
+    fontSize: 12,
+    color: SteadfastTheme.muted,
+    marginTop: 1,
+  },
+  parcelCod: {
+    fontSize: 15.5,
+    fontWeight: '800',
+    color: SteadfastTheme.onSurface,
+  },
+  parcelDetails: {
+    backgroundColor: SteadfastTheme.surfaceSubtle,
+    borderRadius: SteadfastTheme.radius.sm,
+    padding: 10,
+    gap: 5,
+  },
+  parcelDetailRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  parcelPhone: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: SteadfastTheme.onSurface,
+  },
+  parcelMiniBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    backgroundColor: SteadfastTheme.primaryContainer,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  parcelMiniNeutralBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    backgroundColor: SteadfastTheme.surfaceVariant,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  parcelAddr: {
+    fontSize: 12.5,
+    color: SteadfastTheme.onSurfaceVariant,
+    lineHeight: 17,
+  },
+  parcelItems: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: SteadfastTheme.onSurface,
+  },
+  parcelFooter: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  parcelFooterMint: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: SteadfastTheme.primaryContainer,
+    borderRadius: SteadfastTheme.radius.sm,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+  },
+  parcelFooterMintText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: SteadfastTheme.onPrimaryContainer,
+  },
+  parcelFooterOutline: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: SteadfastTheme.surface,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.primaryBorder,
+    borderRadius: SteadfastTheme.radius.sm,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+  },
+  parcelFooterOutlineText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: SteadfastTheme.primaryDark,
   },
 });
