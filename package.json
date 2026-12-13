@@ -32,11 +32,14 @@
   },
   "scripts": {
     "start": "expo start",
+    "dev": "expo start && cd ./backend && npm run dev",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "build:preview": "npx eas-cli build --platform android --profile preview",
+    "build:production": "npx eas-cli build --platform android --profile production"
   },
   "private": true
 }

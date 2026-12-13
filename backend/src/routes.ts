@@ -565,11 +565,11 @@ async function handleOrders(req: IncomingMessage, res: ServerResponse, url: URL)
       return sendJson(req, res, { success: true });
     }
 
-    if (existing.status === 'placed' && user.role !== 'admin') {
+    if (existing.status === 'placed') {
       return sendError(
         req,
         res,
-        'This order has already been submitted to SteadFast by Admin and cannot be deleted by staff.',
+        'Submitted orders cannot be deleted.',
         403
       );
     }

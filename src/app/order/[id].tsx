@@ -4,7 +4,6 @@ import { router, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Linking,
   Platform,
@@ -20,6 +19,7 @@ import {
   FraudBadgeCard,
   SButton,
   SCard,
+  SConfirmModal,
   SHeader,
   SModalSheet,
   SSegmentedControl,
@@ -97,6 +97,9 @@ export default function OrderDetailScreen() {
   const [returnModalOpen, setReturnModalOpen] = useState(false);
   const [returnReason, setReturnReason] = useState('');
   const [submittingReturn, setSubmittingReturn] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmPlaceOpen, setConfirmPlaceOpen] = useState(false);
 
   const hydrateForm = (o: Order) => {
     setName(o.recipient_name);
@@ -221,6 +224,7 @@ export default function OrderDetailScreen() {
   const isPlaced = order.status === 'placed';
   const isOwner = Boolean(user?._id && order.createdBy === user._id);
   const canModify = isDraft || isAdmin || (!isPlaced && isOwner);
+  const canDelete = !isPlaced && (isDraft || isAdmin || isOwner);
   const addedAgo = formatRelativeTime(order.createdAt);
   const addedByLabel = isOwner ? 'You' : order.createdByName || 'Staff';
   const statusMeta = isDraft
@@ -324,75 +328,55 @@ export default function OrderDetailScreen() {
   };
 
   const handleDelete = () => {
-    if (!canModify) return;
-    const execute = async () => {
-      try {
-        if (isDraft) {
-          await deleteDraftLocal(order._id);
-        } else {
-          await deleteOrderLocal(order._id);
-        }
-        triggerHaptic('medium');
-        showToast(isDraft ? 'Draft deleted' : 'Order deleted', 'info');
-        router.back();
-      } catch (err: any) {
-        showToast(err?.message || 'Delete failed', 'error');
-      }
-    };
+    if (!canDelete) return;
+    setConfirmDeleteOpen(true);
+  };
 
-    if (Platform.OS === 'web') {
-      if (typeof window !== 'undefined' && window.confirm(`Delete order ${order.invoice}?`)) {
-        execute();
+  const executeDelete = async () => {
+    if (!canDelete) return;
+    setDeleting(true);
+    try {
+      if (isDraft) {
+        await deleteDraftLocal(order._id);
+      } else {
+        await deleteOrderLocal(order._id);
       }
-      return;
+      setConfirmDeleteOpen(false);
+      triggerHaptic('medium');
+      showToast(isDraft ? 'Draft deleted' : 'Order deleted', 'info');
+      router.back();
+    } catch (err: any) {
+      showToast(err?.message || 'Delete failed', 'error');
+    } finally {
+      setDeleting(false);
     }
-
-    Alert.alert('Delete Order', `Delete order for ${order.recipient_name}?`, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: execute },
-    ]);
   };
 
   const handlePlaceToSteadFast = () => {
     if (!isAdmin) return;
-    const execute = async () => {
-      setPlacing(true);
-      try {
-        const res = await api.steadfastPlaceOrder(order._id);
-        setOrder(res.data);
-        hydrateForm(res.data);
-        setEditing(false);
-        await upsertOrdersCache([res.data]);
-        triggerHaptic('success');
-        showToast(
-          `Placed · ${res.data.tracking_code || `CN#${res.data.consignment_id}`}`,
-          'success'
-        );
-      } catch (err: any) {
-        showToast(err?.message || 'SteadFast placement failed', 'error');
-      } finally {
-        setPlacing(false);
-      }
-    };
+    setConfirmPlaceOpen(true);
+  };
 
-    if (Platform.OS === 'web') {
-      if (
-        typeof window !== 'undefined' &&
-        window.confirm(`Place order ${order.invoice} to SteadFast Courier?`)
-      ) {
-        execute();
-      }
-      return;
+  const executePlaceToSteadFast = async () => {
+    if (!isAdmin) return;
+    setPlacing(true);
+    try {
+      const res = await api.steadfastPlaceOrder(order._id);
+      setOrder(res.data);
+      hydrateForm(res.data);
+      setEditing(false);
+      setConfirmPlaceOpen(false);
+      await upsertOrdersCache([res.data]);
+      triggerHaptic('success');
+      showToast(
+        `Submitted · ${res.data.tracking_code || `CN#${res.data.consignment_id}`}`,
+        'success'
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'SteadFast placement failed', 'error');
+    } finally {
+      setPlacing(false);
     }
-
-    Alert.alert(
-      'Place to SteadFast',
-      `Send ${order.recipient_name} (${formatBDT(order.cod_amount)}) to SteadFast Courier? Once placed, only Admin can edit it.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Place Order', onPress: execute },
-      ]
-    );
   };
 
   const handleSyncStatus = async () => {
@@ -484,15 +468,17 @@ export default function OrderDetailScreen() {
               >
                 <MaterialIcons name="edit" size={19} color="#FFFFFF" />
               </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Delete order"
-                onPress={handleDelete}
-                style={[styles.headerBtn, styles.headerBtnDanger]}
-                hitSlop={6}
-              >
-                <MaterialIcons name="delete-outline" size={19} color="#FFFFFF" />
-              </Pressable>
+              {canDelete ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete order"
+                  onPress={handleDelete}
+                  style={[styles.headerBtn, styles.headerBtnDanger]}
+                  hitSlop={6}
+                >
+                  <MaterialIcons name="delete-outline" size={19} color="#FFFFFF" />
+                </Pressable>
+              ) : null}
             </View>
           ) : editing ? (
             <Pressable
@@ -947,6 +933,27 @@ export default function OrderDetailScreen() {
           onPress={handleRequestReturn}
         />
       </SModalSheet>
+
+      <SConfirmModal
+        visible={confirmDeleteOpen}
+        title="Delete Order"
+        message={`Delete order for ${order.recipient_name}? This cannot be undone.`}
+        confirmLabel="Delete"
+        destructive
+        loading={deleting}
+        onConfirm={executeDelete}
+        onCancel={() => setConfirmDeleteOpen(false)}
+      />
+
+      <SConfirmModal
+        visible={confirmPlaceOpen}
+        title="Send to SteadFast"
+        message={`Send ${order.recipient_name} (${formatBDT(order.cod_amount)}) to SteadFast Courier? Once submitted, it cannot be deleted.`}
+        confirmLabel="Send Now"
+        loading={placing}
+        onConfirm={executePlaceToSteadFast}
+        onCancel={() => setConfirmPlaceOpen(false)}
+      />
     </View>
   );
 }

@@ -1,3 +1,10 @@
+import {
+  CSS_EASE_OUT,
+  EASE_IN_OUT,
+  EASE_OUT,
+  SteadfastTheme,
+} from '@/constants/steadfast-theme';
+import { FraudCheckResult } from '@/types/models';
 import { MaterialIcons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
 import {
@@ -30,13 +37,6 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
-import {
-  CSS_EASE_OUT,
-  EASE_IN_OUT,
-  EASE_OUT,
-  SteadfastTheme,
-} from '@/constants/steadfast-theme';
-import { FraudCheckResult } from '@/types/models';
 
 export function triggerHaptic(
   _type: 'selection' | 'light' | 'medium' | 'success' | 'error' = 'light'
@@ -183,14 +183,14 @@ export function SButton({
   label: string;
   onPress: () => void;
   variant?:
-    | 'filled'
-    | 'mint'
-    | 'mintOutline'
-    | 'outlined'
-    | 'white'
-    | 'text'
-    | 'danger'
-    | 'dangerSoft';
+  | 'filled'
+  | 'mint'
+  | 'mintOutline'
+  | 'outlined'
+  | 'white'
+  | 'text'
+  | 'danger'
+  | 'dangerSoft';
   icon?: keyof typeof MaterialIcons.glyphMap;
   loading?: boolean;
   disabled?: boolean;
@@ -382,12 +382,14 @@ export function SFilterPill({
   label,
   count,
   selected = false,
+  compact = false,
   onPress,
   icon,
 }: {
   label: string;
   count?: number;
   selected?: boolean;
+  compact?: boolean;
   onPress: () => void;
   icon?: keyof typeof MaterialIcons.glyphMap;
 }) {
@@ -409,6 +411,7 @@ export function SFilterPill({
       <Animated.View
         style={[
           styles.filterPill,
+          compact && styles.filterPillCompact,
           PRESS_SCALE_BASE,
           selected && styles.filterPillSelected,
           pressed && PRESS_SCALE_ACTIVE,
@@ -417,13 +420,14 @@ export function SFilterPill({
         {icon ? (
           <MaterialIcons
             name={icon}
-            size={14}
+            size={compact ? 13 : 14}
             color={selected ? '#FFFFFF' : SteadfastTheme.onSurfaceVariant}
           />
         ) : null}
         <Text
           style={[
             styles.filterPillText,
+            compact && styles.filterPillTextCompact,
             selected && styles.filterPillTextSelected,
           ]}
           numberOfLines={1}
@@ -434,12 +438,14 @@ export function SFilterPill({
           <View
             style={[
               styles.filterCountBadge,
+              compact && styles.filterCountBadgeCompact,
               selected && styles.filterCountBadgeSelected,
             ]}
           >
             <Text
               style={[
                 styles.filterCountText,
+                compact && styles.filterCountTextCompact,
                 SteadfastTheme.tabularNums,
                 selected && styles.filterCountTextSelected,
               ]}
@@ -980,6 +986,132 @@ export function SModalSheet({
 }
 
 /**
+ * Clean, simple confirmation modal replacing builtin Alert.alert / window.confirm.
+ */
+export function SConfirmModal({
+  visible,
+  title,
+  message,
+  confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
+  destructive = false,
+  loading = false,
+  onConfirm,
+  onCancel,
+}: {
+  visible: boolean;
+  title: string;
+  message?: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  destructive?: boolean;
+  loading?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const reduced = useReducedMotion();
+  const progress = useSharedValue(0);
+
+  useEffect(() => {
+    if (visible) {
+      progress.set(
+        reduced
+          ? 1
+          : withTiming(1, {
+            duration: 160,
+            easing: EASE_OUT,
+            reduceMotion: ReduceMotion.System,
+          })
+      );
+    } else {
+      progress.set(0);
+    }
+  }, [visible, progress, reduced]);
+
+  const cardAnimStyle = useAnimatedStyle(() => ({
+    opacity: progress.get(),
+    transform: [
+      {
+        scale: interpolate(progress.get(), [0, 1], [0.95, 1], Extrapolation.CLAMP),
+      },
+    ],
+  }));
+
+  const backdropAnimStyle = useAnimatedStyle(() => ({
+    opacity: progress.get(),
+  }));
+
+  if (!visible) return null;
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      statusBarTranslucent
+      animationType="none"
+      onRequestClose={() => {
+        if (!loading) onCancel();
+      }}
+    >
+      <View style={styles.confirmRoot}>
+        <Animated.View style={[StyleSheet.absoluteFill, styles.modalBackdrop, backdropAnimStyle]}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => {
+              if (!loading) onCancel();
+            }}
+          />
+        </Animated.View>
+
+        <Animated.View style={[styles.confirmCard, cardAnimStyle]}>
+          <View style={styles.confirmHeaderRow}>
+            <View
+              style={[
+                styles.confirmIconBadge,
+                {
+                  backgroundColor: destructive
+                    ? SteadfastTheme.errorContainer
+                    : SteadfastTheme.primaryContainer,
+                },
+              ]}
+            >
+              <MaterialIcons
+                name={destructive ? 'delete-outline' : 'help-outline'}
+                size={20}
+                color={destructive ? SteadfastTheme.error : SteadfastTheme.primaryDark}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.confirmTitle}>{title}</Text>
+              {message ? <Text style={styles.confirmMessage}>{message}</Text> : null}
+            </View>
+          </View>
+
+          <View style={styles.confirmActions}>
+            <SButton
+              label={cancelLabel}
+              variant="outlined"
+              compact
+              disabled={loading}
+              onPress={onCancel}
+              style={{ flex: 1 }}
+            />
+            <SButton
+              label={confirmLabel}
+              variant={destructive ? 'danger' : 'filled'}
+              compact
+              loading={loading}
+              onPress={onConfirm}
+              style={{ flex: 1 }}
+            />
+          </View>
+        </Animated.View>
+      </View>
+    </Modal>
+  );
+}
+
+/**
  * Synchronized, GPU-only opacity pulse wrapper for skeleton loaders.
  * Animates only opacity (0.55 <-> 1.0) on a single shared value so bones stay
  * completely steady with zero layout shift or trembling.
@@ -1085,8 +1217,8 @@ export function FraudBadgeCard({
 
   const categoryEntries: [string, number][] =
     result.fraud_categories &&
-    !Array.isArray(result.fraud_categories) &&
-    typeof result.fraud_categories === 'object'
+      !Array.isArray(result.fraud_categories) &&
+      typeof result.fraud_categories === 'object'
       ? Object.entries(result.fraud_categories as Record<string, number>)
       : [];
 
@@ -1218,8 +1350,8 @@ export function FraudBadgeCard({
             {reports} merchant report(s)
             {categoryEntries.length > 0
               ? `: ${categoryEntries
-                  .map(([k, v]) => `${k.replace(/_/g, ' ')} (${v})`)
-                  .join(', ')}`
+                .map(([k, v]) => `${k.replace(/_/g, ' ')} (${v})`)
+                .join(', ')}`
               : ''}
           </Text>
         </View>
@@ -1340,6 +1472,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: SteadfastTheme.outlineVariant,
   },
+  filterPillCompact: {
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
   filterPillSelected: {
     backgroundColor: SteadfastTheme.primary,
     borderColor: SteadfastTheme.primary,
@@ -1348,6 +1485,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     color: SteadfastTheme.onSurfaceVariant,
+  },
+  filterPillTextCompact: {
+    fontSize: 12,
   },
   filterPillTextSelected: {
     color: '#FFFFFF',
@@ -1361,6 +1501,10 @@ const styles = StyleSheet.create({
     minWidth: 22,
     alignItems: 'center',
   },
+  filterCountBadgeCompact: {
+    paddingHorizontal: 5,
+    minWidth: 18,
+  },
   filterCountBadgeSelected: {
     backgroundColor: 'rgba(255, 255, 255, 0.22)',
   },
@@ -1368,6 +1512,9 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '700',
     color: SteadfastTheme.primaryDark,
+  },
+  filterCountTextCompact: {
+    fontSize: 11,
   },
   filterCountTextSelected: {
     color: '#FFFFFF',
@@ -1669,6 +1816,53 @@ const styles = StyleSheet.create({
     backgroundColor: SteadfastTheme.surfaceVariant,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+
+  // Confirm Modal
+  confirmRoot: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: SteadfastTheme.space.xl,
+  },
+  confirmCard: {
+    backgroundColor: SteadfastTheme.surface,
+    borderRadius: SteadfastTheme.radius.lg,
+    borderCurve: 'continuous',
+    padding: SteadfastTheme.space.xl,
+    width: '100%',
+    maxWidth: 380,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outlineVariant,
+    boxShadow: SteadfastTheme.shadows.toast,
+    gap: 18,
+  },
+  confirmHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  confirmIconBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: SteadfastTheme.onSurface,
+  },
+  confirmMessage: {
+    fontSize: 13,
+    color: SteadfastTheme.onSurfaceVariant,
+    marginTop: 4,
+    lineHeight: 19,
+  },
+  confirmActions: {
+    flexDirection: 'row',
+    gap: 10,
   },
 
   // Fraud Card

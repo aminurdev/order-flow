@@ -1,25 +1,8 @@
-import { MaterialIcons } from '@expo/vector-icons';
-import * as Clipboard from 'expo-clipboard';
-import { router } from 'expo-router';
-import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  FlatList,
-  Linking,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   SButton,
+  SConfirmModal,
   SEmptyState,
+  SFilterPill,
   SInlineError,
   SModalSheet,
   SPressableScale,
@@ -38,8 +21,27 @@ import {
 import { useApp } from '@/context/AppContext';
 import { api } from '@/services/api';
 import { Order } from '@/types/models';
+import { MaterialIcons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
+import { router } from 'expo-router';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  Linking,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 type SortMode = 'newest' | 'cod_desc';
+type OrderTab = 'pending' | 'submitted';
 
 interface OrderCardProps {
   item: Order;
@@ -47,6 +49,7 @@ interface OrderCardProps {
   isAdmin: boolean;
   nowTick: number;
   bulkMode: boolean;
+  canBulkSelect: boolean;
   isSelected: boolean;
   busyOrderId: string | null;
   onPress: (order: Order) => void;
@@ -54,6 +57,7 @@ interface OrderCardProps {
   onCall: (phone: string) => void;
   onCopy: (text: string, label: string) => void;
   onQuickPlace: (order: Order) => void;
+  onQuickDelete: (order: Order) => void;
   onQuickSync: (order: Order) => void;
 }
 
@@ -63,6 +67,7 @@ const OrderCard = memo(function OrderCard({
   isAdmin,
   nowTick,
   bulkMode,
+  canBulkSelect,
   isSelected,
   busyOrderId,
   onPress,
@@ -70,11 +75,13 @@ const OrderCard = memo(function OrderCard({
   onCall,
   onCopy,
   onQuickPlace,
+  onQuickDelete,
   onQuickSync,
 }: OrderCardProps) {
   const isPlaced = item.status === 'placed';
   const isOwner = Boolean(currentUserId && item.createdBy === currentUserId);
   const canEditOrder = isAdmin || (!isPlaced && isOwner);
+  const canDeleteOrder = !isPlaced && (isAdmin || isOwner);
 
   const meta = isPlaced
     ? getDeliveryStatusMeta(item.delivery_status || 'in_review')
@@ -109,19 +116,19 @@ const OrderCard = memo(function OrderCard({
           <View style={styles.bulkCheckWrap}>
             <MaterialIcons
               name={
-                isPlaced
+                !canBulkSelect
                   ? 'lock-outline'
                   : isSelected
-                  ? 'check-box'
-                  : 'check-box-outline-blank'
+                    ? 'check-box'
+                    : 'check-box-outline-blank'
               }
               size={22}
               color={
-                isPlaced
+                !canBulkSelect
                   ? SteadfastTheme.muted
                   : isSelected
-                  ? SteadfastTheme.primary
-                  : SteadfastTheme.outline
+                    ? SteadfastTheme.primary
+                    : SteadfastTheme.outline
               }
             />
           </View>
@@ -239,6 +246,20 @@ const OrderCard = memo(function OrderCard({
               <Pressable
                 onPress={(e) => {
                   e.stopPropagation();
+                  onQuickDelete(item);
+                }}
+                style={({ pressed }) => [
+                  styles.footerDangerIconBtn,
+                  pressed && { opacity: 0.78 },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Delete order"
+              >
+                <MaterialIcons name="delete-outline" size={17} color={SteadfastTheme.error} />
+              </Pressable>
+              <Pressable
+                onPress={(e) => {
+                  e.stopPropagation();
                   onPress(item);
                 }}
                 style={({ pressed }) => [
@@ -276,18 +297,15 @@ const OrderCard = memo(function OrderCard({
               <Pressable
                 onPress={(e) => {
                   e.stopPropagation();
-                  onCopy(
-                    item.tracking_code || String(item.consignment_id || item.invoice),
-                    'Tracking'
-                  );
+                  onCopy(item.invoice, 'Invoice');
                 }}
                 style={({ pressed }) => [
                   styles.footerMintBtn,
                   pressed && { opacity: 0.78 },
                 ]}
               >
-                <MaterialIcons name="content-copy" size={14} color={SteadfastTheme.onPrimaryContainer} />
-                <Text style={styles.footerMintText}>Copy Track</Text>
+                <MaterialIcons name="receipt-long" size={14} color={SteadfastTheme.onPrimaryContainer} />
+                <Text style={styles.footerMintText}>Copy Invoice</Text>
               </Pressable>
               <Pressable
                 disabled={isBusy}
@@ -311,29 +329,47 @@ const OrderCard = memo(function OrderCard({
               </Pressable>
             </>
           ) : (
-            <Pressable
-              onPress={(e) => {
-                e.stopPropagation();
-                onPress(item);
-              }}
-              style={({ pressed }) => [
-                canEditOrder ? styles.footerMintBtn : styles.footerNeutralBtn,
-                pressed && { opacity: 0.78 },
-              ]}
-            >
-              <MaterialIcons
-                name={canEditOrder ? 'edit' : 'visibility'}
-                size={15}
-                color={canEditOrder ? SteadfastTheme.onPrimaryContainer : SteadfastTheme.onSurfaceVariant}
-              />
-              <Text
-                style={
-                  canEditOrder ? styles.footerMintText : styles.footerNeutralText
-                }
+            <>
+              {canDeleteOrder ? (
+                <Pressable
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    onQuickDelete(item);
+                  }}
+                  style={({ pressed }) => [
+                    styles.footerDangerIconBtn,
+                    pressed && { opacity: 0.78 },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete order"
+                >
+                  <MaterialIcons name="delete-outline" size={17} color={SteadfastTheme.error} />
+                </Pressable>
+              ) : null}
+              <Pressable
+                onPress={(e) => {
+                  e.stopPropagation();
+                  onPress(item);
+                }}
+                style={({ pressed }) => [
+                  canEditOrder ? styles.footerMintBtn : styles.footerNeutralBtn,
+                  pressed && { opacity: 0.78 },
+                ]}
               >
-                {canEditOrder ? 'Edit Order' : 'View Details'}
-              </Text>
-            </Pressable>
+                <MaterialIcons
+                  name={canEditOrder ? 'edit' : 'visibility'}
+                  size={15}
+                  color={canEditOrder ? SteadfastTheme.onPrimaryContainer : SteadfastTheme.onSurfaceVariant}
+                />
+                <Text
+                  style={
+                    canEditOrder ? styles.footerMintText : styles.footerNeutralText
+                  }
+                >
+                  {canEditOrder ? 'Edit Order' : 'View Details'}
+                </Text>
+              </Pressable>
+            </>
           )}
         </View>
       ) : null}
@@ -402,10 +438,12 @@ export default function OrdersScreen() {
     refreshBalance,
     refreshOrders,
     upsertOrdersCache,
+    deleteOrderLocal,
     syncNow,
     showToast,
   } = useApp();
 
+  const [orderTab, setOrderTab] = useState<OrderTab>('pending');
   const [search, setSearch] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('newest');
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -418,20 +456,25 @@ export default function OrdersScreen() {
   const [bulkMode, setBulkMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [placingBulk, setPlacingBulk] = useState(false);
+  const [deletingBulk, setDeletingBulk] = useState(false);
   const [syncingAll, setSyncingAll] = useState(false);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [balanceRevealed, setBalanceRevealed] = useState(false);
+  const [confirmQuickPlaceOrder, setConfirmQuickPlaceOrder] = useState<Order | null>(null);
+  const [confirmQuickDeleteOrder, setConfirmQuickDeleteOrder] = useState<Order | null>(null);
+  const [confirmBulkPlaceOpen, setConfirmBulkPlaceOpen] = useState(false);
+  const [confirmBulkDeleteOpen, setConfirmBulkDeleteOpen] = useState(false);
   const [bulkResults, setBulkResults] = useState<
     | {
-        message: string;
-        details: {
-          invoice: string;
-          status: 'success' | 'error';
-          consignment_id?: number | null;
-          tracking_code?: string | null;
-          error?: string;
-        }[];
-      }
+      message: string;
+      details: {
+        invoice: string;
+        status: 'success' | 'error';
+        consignment_id?: number | null;
+        tracking_code?: string | null;
+        error?: string;
+      }[];
+    }
     | null
   >(null);
 
@@ -455,17 +498,20 @@ export default function OrdersScreen() {
     };
   }, [orders]);
 
-  // Home page shows ONLY pending orders; In Transit, Delivered & Cancelled live in Courier tab
+  // Home page shows Pending or Submitted (placed to SteadFast) orders
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const targetStatus = orderTab === 'pending' ? 'pending' : 'placed';
     const list = orders.filter((o) => {
-      if (o.status !== 'pending') return false;
+      if (o.status !== targetStatus) return false;
       if (!q) return true;
       const prodNames = o.products.map((p) => p.name.toLowerCase()).join(' ');
       return (
         o.recipient_name.toLowerCase().includes(q) ||
         o.recipient_phone.includes(q) ||
         o.recipient_address.toLowerCase().includes(q) ||
+        (o.invoice || '').toLowerCase().includes(q) ||
+        (o.tracking_code || '').toLowerCase().includes(q) ||
         (o.manualProductText || '').toLowerCase().includes(q) ||
         prodNames.includes(q) ||
         (o.createdByName || '').toLowerCase().includes(q)
@@ -476,11 +522,21 @@ export default function OrdersScreen() {
       return [...list].sort((a, b) => Number(b.cod_amount) - Number(a.cod_amount));
     }
     return list;
-  }, [orders, search, sortMode]);
+  }, [orders, orderTab, search, sortMode]);
 
-  const pendingVisibleIds = useMemo(
-    () => filtered.filter((o) => o.status === 'pending').map((o) => o._id),
-    [filtered]
+  const canBulkSelectOrder = useCallback(
+    (order: Order) => {
+      if (orderTab === 'submitted') {
+        return order.status === 'placed';
+      }
+      return order.status === 'pending' && (isAdmin || Boolean(user?._id && order.createdBy === user._id));
+    },
+    [orderTab, isAdmin, user?._id]
+  );
+
+  const selectableVisibleIds = useMemo(
+    () => filtered.filter((o) => canBulkSelectOrder(o)).map((o) => o._id),
+    [filtered, canBulkSelectOrder]
   );
 
   const selectedTotalCod = useMemo(() => {
@@ -490,6 +546,12 @@ export default function OrdersScreen() {
       0
     );
   }, [orders, selectedIds]);
+
+  const handleChangeTab = useCallback((nextTab: OrderTab) => {
+    setOrderTab(nextTab);
+    setBulkMode(false);
+    setSelectedIds([]);
+  }, []);
 
   const toggleSelect = useCallback((id: string) => {
     triggerHaptic('selection');
@@ -502,24 +564,24 @@ export default function OrdersScreen() {
     });
   }, []);
 
-  const selectAllPending = useCallback(() => {
+  const selectAllVisible = useCallback(() => {
     triggerHaptic('selection');
-    if (selectedIds.length === pendingVisibleIds.length && pendingVisibleIds.length > 0) {
+    if (selectedIds.length === selectableVisibleIds.length && selectableVisibleIds.length > 0) {
       setSelectedIds([]);
       setBulkMode(false);
     } else {
-      setSelectedIds(pendingVisibleIds.slice(0, 500));
+      setSelectedIds(selectableVisibleIds.slice(0, 500));
     }
-  }, [selectedIds.length, pendingVisibleIds]);
+  }, [selectedIds.length, selectableVisibleIds]);
 
   const handleCall = useCallback((phone: string) => {
     triggerHaptic('light');
-    Linking.openURL(`tel:${phone}`).catch(() => {});
+    Linking.openURL(`tel:${phone}`).catch(() => { });
   }, []);
 
   const handleCopy = useCallback(
     async (value: string, label: string) => {
-      await Clipboard.setStringAsync(value).catch(() => {});
+      await Clipboard.setStringAsync(value).catch(() => { });
       triggerHaptic('light');
       showToast(`${label} copied`, 'info');
     },
@@ -529,45 +591,57 @@ export default function OrdersScreen() {
   const handleQuickPlace = useCallback(
     (order: Order) => {
       if (!isAdmin) return;
-      const execute = async () => {
-        setBusyOrderId(order._id);
-        try {
-          const res = await api.steadfastPlaceOrder(order._id);
-          await upsertOrdersCache([res.data]);
-          triggerHaptic('success');
-          showToast(
-            `Placed · ${res.data.tracking_code || `CN#${res.data.consignment_id}`}`,
-            'success'
-          );
-        } catch (err: any) {
-          triggerHaptic('error');
-          showToast(err?.message || 'SteadFast placement failed', 'error');
-        } finally {
-          setBusyOrderId(null);
-        }
-      };
-
-      if (process.env.EXPO_OS === 'web') {
-        if (
-          typeof window !== 'undefined' &&
-          window.confirm(`Send ${order.recipient_name} (${formatBDT(order.cod_amount)}) to SteadFast?`)
-        ) {
-          execute();
-        }
-        return;
-      }
-
-      Alert.alert(
-        'Send to SteadFast',
-        `Place ${order.recipient_name} (${formatBDT(order.cod_amount)}) on SteadFast Courier?`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Send Now', onPress: execute },
-        ]
-      );
+      setConfirmQuickPlaceOrder(order);
     },
-    [isAdmin, upsertOrdersCache, showToast]
+    [isAdmin]
   );
+
+  const executeQuickPlace = useCallback(async () => {
+    if (!isAdmin || !confirmQuickPlaceOrder) return;
+    const order = confirmQuickPlaceOrder;
+    setBusyOrderId(order._id);
+    try {
+      const res = await api.steadfastPlaceOrder(order._id);
+      await upsertOrdersCache([res.data]);
+      setConfirmQuickPlaceOrder(null);
+      triggerHaptic('success');
+      showToast(
+        `Submitted · ${res.data.tracking_code || `CN#${res.data.consignment_id}`}`,
+        'success'
+      );
+    } catch (err: any) {
+      triggerHaptic('error');
+      showToast(err?.message || 'SteadFast placement failed', 'error');
+    } finally {
+      setBusyOrderId(null);
+    }
+  }, [isAdmin, confirmQuickPlaceOrder, upsertOrdersCache, showToast]);
+
+  const handleQuickDelete = useCallback(
+    (order: Order) => {
+      if (order.status === 'placed') return;
+      if (!isAdmin && (!user?._id || order.createdBy !== user._id)) return;
+      setConfirmQuickDeleteOrder(order);
+    },
+    [isAdmin, user?._id]
+  );
+
+  const executeQuickDelete = useCallback(async () => {
+    if (!confirmQuickDeleteOrder) return;
+    const order = confirmQuickDeleteOrder;
+    if (order.status === 'placed') return;
+    setBusyOrderId(order._id);
+    try {
+      await deleteOrderLocal(order._id);
+      setConfirmQuickDeleteOrder(null);
+      triggerHaptic('medium');
+      showToast('Order deleted', 'info');
+    } catch (err: any) {
+      showToast(err?.message || 'Delete failed', 'error');
+    } finally {
+      setBusyOrderId(null);
+    }
+  }, [confirmQuickDeleteOrder, deleteOrderLocal, showToast]);
 
   const handleQuickSync = useCallback(
     async (order: Order) => {
@@ -624,69 +698,112 @@ export default function OrdersScreen() {
     setSortMode((prev) => (prev === 'newest' ? 'cod_desc' : 'newest'));
   };
 
-  const handleBulkPlace = async () => {
-    if (selectedIds.length === 0) return;
+  const handleBulkPlace = () => {
+    if (selectedIds.length === 0 || !isAdmin || orderTab !== 'pending') return;
+    setConfirmBulkPlaceOpen(true);
+  };
 
-    const execute = async () => {
-      setPlacingBulk(true);
-      try {
-        const res = await api.steadfastBulkPlace(selectedIds);
-        if (res.updatedOrders?.length) {
-          await upsertOrdersCache(res.updatedOrders);
-        } else {
-          void syncNow({ silent: true });
-        }
-        triggerHaptic('success');
-        setBulkResults({ message: res.message, details: res.details });
-        setSelectedIds([]);
-        setBulkMode(false);
-      } catch (err: any) {
-        showToast(err?.message || 'Bulk order placement failed', 'error');
-      } finally {
-        setPlacingBulk(false);
+  const executeBulkPlace = async () => {
+    if (selectedIds.length === 0 || !isAdmin) return;
+    setPlacingBulk(true);
+    try {
+      const res = await api.steadfastBulkPlace(selectedIds);
+      if (res.updatedOrders?.length) {
+        await upsertOrdersCache(res.updatedOrders);
+      } else {
+        void syncNow({ silent: true });
       }
-    };
-
-    if (process.env.EXPO_OS === 'web') {
-      if (
-        typeof window !== 'undefined' &&
-        window.confirm(`Place ${selectedIds.length} order(s) to SteadFast Courier?`)
-      ) {
-        execute();
-      }
-      return;
+      setConfirmBulkPlaceOpen(false);
+      triggerHaptic('success');
+      setBulkResults({ message: res.message, details: res.details });
+      setSelectedIds([]);
+      setBulkMode(false);
+    } catch (err: any) {
+      showToast(err?.message || 'Bulk order placement failed', 'error');
+    } finally {
+      setPlacingBulk(false);
     }
+  };
 
-    Alert.alert(
-      'Place to SteadFast',
-      `Send ${selectedIds.length} selected order(s) totaling ${formatBDT(selectedTotalCod)} to SteadFast?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Place Orders', onPress: execute },
-      ]
-    );
+  const handleBulkDelete = () => {
+    if (selectedIds.length === 0 || orderTab !== 'pending') return;
+    setConfirmBulkDeleteOpen(true);
+  };
+
+  const executeBulkDelete = async () => {
+    if (selectedIds.length === 0 || orderTab !== 'pending') return;
+    setDeletingBulk(true);
+    try {
+      const idSet = new Set(selectedIds);
+      const targets = orders.filter(
+        (o) =>
+          idSet.has(o._id) &&
+          o.status === 'pending' &&
+          (isAdmin || Boolean(user?._id && o.createdBy === user._id))
+      );
+      let deletedCount = 0;
+      for (const target of targets) {
+        try {
+          await deleteOrderLocal(target._id);
+          deletedCount++;
+        } catch {
+          // continue deleting remaining selected orders
+        }
+      }
+      setConfirmBulkDeleteOpen(false);
+      setSelectedIds([]);
+      setBulkMode(false);
+      triggerHaptic('medium');
+      showToast(`Deleted ${deletedCount} pending ${deletedCount === 1 ? 'order' : 'orders'}`, 'info');
+    } catch (err: any) {
+      showToast(err?.message || 'Bulk delete failed', 'error');
+    } finally {
+      setDeletingBulk(false);
+    }
+  };
+
+  const handleBulkCopyInvoices = async () => {
+    if (selectedIds.length === 0) return;
+    const idSet = new Set(selectedIds);
+    const invoices = filtered
+      .filter((o) => idSet.has(o._id) && o.invoice)
+      .map((o) => o.invoice);
+    if (invoices.length === 0) return;
+    await Clipboard.setStringAsync(invoices.join('\n')).catch(() => { });
+    triggerHaptic('success');
+    showToast(`Copied ${invoices.length} ${invoices.length === 1 ? 'invoice' : 'invoices'}`, 'success');
+    setSelectedIds([]);
+    setBulkMode(false);
+  };
+
+  const handleCopyAllSubmittedInvoices = async () => {
+    const invoices = filtered.map((o) => o.invoice).filter(Boolean);
+    if (invoices.length === 0) return;
+    await Clipboard.setStringAsync(invoices.join('\n')).catch(() => { });
+    triggerHaptic('success');
+    showToast(`Copied all ${invoices.length} ${invoices.length === 1 ? 'invoice' : 'invoices'}`, 'success');
   };
 
   const handleCardPress = useCallback(
     (order: Order) => {
-      if (bulkMode && order.status === 'pending') {
+      if (bulkMode && canBulkSelectOrder(order)) {
         toggleSelect(order._id);
       } else {
         router.push(`/order/${order._id}`);
       }
     },
-    [bulkMode, toggleSelect]
+    [bulkMode, canBulkSelectOrder, toggleSelect]
   );
 
   const handleCardLongPress = useCallback(
     (order: Order) => {
-      if (isAdmin && order.status === 'pending') {
+      if (canBulkSelectOrder(order)) {
         triggerHaptic('medium');
         setBulkMode(true);
         toggleSelect(order._id);
       }
     },
-    [isAdmin, toggleSelect]
+    [canBulkSelectOrder, toggleSelect]
   );
 
   const sortLabel = sortMode === 'newest' ? 'Newest' : 'Highest COD';
@@ -872,7 +989,11 @@ export default function OrdersScreen() {
         <TextInput
           value={search}
           onChangeText={setSearch}
-          placeholder="Search name, phone or address…"
+          placeholder={
+            orderTab === 'submitted'
+              ? 'Search invoice, name, phone or tracking…'
+              : 'Search name, phone or address…'
+          }
           placeholderTextColor={SteadfastTheme.muted}
           style={styles.searchInput}
           returnKeyType="search"
@@ -891,32 +1012,87 @@ export default function OrdersScreen() {
         </View>
       </View>
 
-      {/* Sub-bar: Result Count + One-Tap Sort */}
-      <View style={styles.subControlRow}>
-        <Text style={[styles.resultCountText, SteadfastTheme.tabularNums]}>
-          {filtered.length} pending {filtered.length === 1 ? 'order' : 'orders'}
-        </Text>
-        <Pressable
-          onPress={cycleSort}
-          style={({ pressed }) => [styles.sortPill, pressed && { opacity: 0.7 }]}
-          hitSlop={6}
-        >
-          <MaterialIcons name="swap-vert" size={16} color={SteadfastTheme.primaryDark} />
-          <Text style={styles.sortPillText}>{sortLabel}</Text>
-        </Pressable>
+      {/* Order Status Filter Pills (Left) + Select & Sort (Right) */}
+      <View style={styles.filterToolbarRow}>
+        <View style={styles.orderFilterRow}>
+          <SFilterPill
+            label="Pending"
+            count={stats.pending}
+            selected={orderTab === 'pending'}
+            compact
+            onPress={() => handleChangeTab('pending')}
+          />
+          <SFilterPill
+            label="Submitted"
+            count={stats.placed}
+            selected={orderTab === 'submitted'}
+            compact
+            onPress={() => handleChangeTab('submitted')}
+          />
+        </View>
+
+        <View style={styles.subControlActions}>
+          {orderTab === 'submitted' && filtered.length > 0 && !bulkMode ? (
+            <Pressable
+              onPress={handleCopyAllSubmittedInvoices}
+              style={({ pressed }) => [styles.sortPill, pressed && { opacity: 0.7 }]}
+              hitSlop={6}
+            >
+              <MaterialIcons name="content-copy" size={14} color={SteadfastTheme.primaryDark} />
+              <Text style={styles.sortPillText}>Copy All</Text>
+            </Pressable>
+          ) : null}
+          {selectableVisibleIds.length > 0 ? (
+            <Pressable
+              onPress={() => {
+                triggerHaptic('selection');
+                if (bulkMode) {
+                  setBulkMode(false);
+                  setSelectedIds([]);
+                } else {
+                  setBulkMode(true);
+                }
+              }}
+              style={({ pressed }) => [
+                styles.sortPill,
+                bulkMode && {
+                  backgroundColor: SteadfastTheme.primaryContainer,
+                  borderColor: SteadfastTheme.primary,
+                },
+                pressed && { opacity: 0.7 },
+              ]}
+              hitSlop={6}
+            >
+              <MaterialIcons
+                name={bulkMode ? 'close' : 'checklist'}
+                size={15}
+                color={SteadfastTheme.primaryDark}
+              />
+              <Text style={styles.sortPillText}>{bulkMode ? 'Done' : 'Select'}</Text>
+            </Pressable>
+          ) : null}
+          <Pressable
+            onPress={cycleSort}
+            style={({ pressed }) => [styles.sortPill, pressed && { opacity: 0.7 }]}
+            hitSlop={6}
+          >
+            <MaterialIcons name="swap-vert" size={16} color={SteadfastTheme.primaryDark} />
+            <Text style={styles.sortPillText}>{sortLabel}</Text>
+          </Pressable>
+        </View>
       </View>
 
       {/* Bulk Selection Control Strip */}
-      {isAdmin && bulkMode ? (
+      {bulkMode ? (
         <Animated.View
           entering={FadeIn.duration(180).reduceMotion(ReduceMotion.System)}
           style={styles.bulkBar}
         >
-          <Pressable onPress={selectAllPending} style={styles.selectAllBtn}>
+          <Pressable onPress={selectAllVisible} style={styles.selectAllBtn}>
             <MaterialIcons
               name={
-                selectedIds.length === pendingVisibleIds.length &&
-                pendingVisibleIds.length > 0
+                selectedIds.length === selectableVisibleIds.length &&
+                  selectableVisibleIds.length > 0
                   ? 'check-box'
                   : 'check-box-outline-blank'
               }
@@ -925,24 +1101,49 @@ export default function OrdersScreen() {
             />
             <View>
               <Text style={styles.selectAllText}>
-                Select all ({pendingVisibleIds.length})
+                Select all ({selectableVisibleIds.length})
               </Text>
               {selectedIds.length > 0 ? (
                 <Text style={[styles.selectAllSub, SteadfastTheme.tabularNums]}>
-                  Total COD: {formatBDT(selectedTotalCod)}
+                  {orderTab === 'submitted'
+                    ? `${selectedIds.length} selected`
+                    : `COD: ${formatBDT(selectedTotalCod)}`}
                 </Text>
               ) : null}
             </View>
           </Pressable>
 
-          <SButton
-            label={`Send (${selectedIds.length})`}
-            icon="local-shipping"
-            compact
-            loading={placingBulk}
-            disabled={selectedIds.length === 0}
-            onPress={handleBulkPlace}
-          />
+          {orderTab === 'submitted' ? (
+            <SButton
+              label={`Copy Invoices (${selectedIds.length})`}
+              icon="content-copy"
+              compact
+              disabled={selectedIds.length === 0}
+              onPress={handleBulkCopyInvoices}
+            />
+          ) : (
+            <View style={styles.bulkActionsRow}>
+              <SButton
+                label={`Delete (${selectedIds.length})`}
+                icon="delete-outline"
+                variant="dangerSoft"
+                compact
+                loading={deletingBulk}
+                disabled={selectedIds.length === 0}
+                onPress={handleBulkDelete}
+              />
+              {isAdmin ? (
+                <SButton
+                  label={`Send (${selectedIds.length})`}
+                  icon="local-shipping"
+                  compact
+                  loading={placingBulk}
+                  disabled={selectedIds.length === 0}
+                  onPress={handleBulkPlace}
+                />
+              ) : null}
+            </View>
+          )}
         </Animated.View>
       ) : null}
 
@@ -1023,6 +1224,7 @@ export default function OrdersScreen() {
                 isAdmin={isAdmin}
                 nowTick={nowTick}
                 bulkMode={bulkMode}
+                canBulkSelect={canBulkSelectOrder(item)}
                 isSelected={selectedIds.includes(item._id)}
                 busyOrderId={busyOrderId}
                 onPress={handleCardPress}
@@ -1030,6 +1232,7 @@ export default function OrdersScreen() {
                 onCall={handleCall}
                 onCopy={handleCopy}
                 onQuickPlace={handleQuickPlace}
+                onQuickDelete={handleQuickDelete}
                 onQuickSync={handleQuickSync}
               />
             )}
@@ -1049,11 +1252,19 @@ export default function OrdersScreen() {
             ListEmptyComponent={
               <SEmptyState
                 icon={search ? 'search-off' : 'inbox'}
-                title={search ? 'No matching orders' : 'No pending orders'}
+                title={
+                  search
+                    ? 'No matching orders'
+                    : orderTab === 'submitted'
+                      ? 'No submitted orders'
+                      : 'No pending orders'
+                }
                 subtitle={
                   search
-                    ? 'Try a different phone number or customer name.'
-                    : 'Tap the + button below to add orders, or check Courier for shipped parcels.'
+                    ? 'Try a different phone number, invoice or customer name.'
+                    : orderTab === 'submitted'
+                      ? 'Orders sent to SteadFast will appear here. You can copy invoices in bulk.'
+                      : 'Tap the + button below to add orders, or check Submitted for sent parcels.'
                 }
                 action={
                   search ? (
@@ -1113,6 +1324,56 @@ export default function OrdersScreen() {
           style={{ marginTop: 18 }}
         />
       </SModalSheet>
+
+      <SConfirmModal
+        visible={Boolean(confirmQuickPlaceOrder)}
+        title="Send to SteadFast"
+        message={
+          confirmQuickPlaceOrder
+            ? `Place ${confirmQuickPlaceOrder.recipient_name} (${formatBDT(confirmQuickPlaceOrder.cod_amount)}) on SteadFast Courier? Once submitted, it cannot be deleted.`
+            : ''
+        }
+        confirmLabel="Send Now"
+        loading={Boolean(confirmQuickPlaceOrder && busyOrderId === confirmQuickPlaceOrder._id)}
+        onConfirm={executeQuickPlace}
+        onCancel={() => setConfirmQuickPlaceOrder(null)}
+      />
+
+      <SConfirmModal
+        visible={Boolean(confirmQuickDeleteOrder)}
+        title="Delete Pending Order"
+        message={
+          confirmQuickDeleteOrder
+            ? `Delete pending order for ${confirmQuickDeleteOrder.recipient_name}? This cannot be undone.`
+            : ''
+        }
+        confirmLabel="Delete"
+        destructive
+        loading={Boolean(confirmQuickDeleteOrder && busyOrderId === confirmQuickDeleteOrder._id)}
+        onConfirm={executeQuickDelete}
+        onCancel={() => setConfirmQuickDeleteOrder(null)}
+      />
+
+      <SConfirmModal
+        visible={confirmBulkPlaceOpen}
+        title="Send to SteadFast"
+        message={`Send ${selectedIds.length} selected order(s) totaling ${formatBDT(selectedTotalCod)} to SteadFast? Submitted orders cannot be deleted.`}
+        confirmLabel="Send Orders"
+        loading={placingBulk}
+        onConfirm={executeBulkPlace}
+        onCancel={() => setConfirmBulkPlaceOpen(false)}
+      />
+
+      <SConfirmModal
+        visible={confirmBulkDeleteOpen}
+        title="Bulk Delete Pending Orders"
+        message={`Delete ${selectedIds.length} selected pending ${selectedIds.length === 1 ? 'order' : 'orders'}? This cannot be undone.`}
+        confirmLabel="Delete All"
+        destructive
+        loading={deletingBulk}
+        onConfirm={executeBulkDelete}
+        onCancel={() => setConfirmBulkDeleteOpen(false)}
+      />
     </View>
   );
 }
@@ -1353,7 +1614,7 @@ const styles = StyleSheet.create({
     backgroundColor: SteadfastTheme.surface,
     borderWidth: 1,
     borderColor: SteadfastTheme.outlineVariant,
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     paddingVertical: 5,
     borderRadius: SteadfastTheme.radius.pill,
   },
@@ -1619,6 +1880,44 @@ const styles = StyleSheet.create({
     borderRadius: SteadfastTheme.radius.sm,
     borderCurve: 'continuous',
     paddingVertical: 8,
+  },
+  footerDangerIconBtn: {
+    width: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: SteadfastTheme.errorContainer,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.errorBorder,
+    borderRadius: SteadfastTheme.radius.sm,
+    borderCurve: 'continuous',
+    paddingVertical: 8,
+  },
+  filterToolbarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    rowGap: 8,
+    columnGap: 6,
+    paddingHorizontal: SteadfastTheme.space.lg,
+    paddingBottom: 8,
+  },
+  subControlActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginLeft: 'auto',
+  },
+  orderFilterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  bulkActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   footerNeutralBtn: {
     flex: 1,
