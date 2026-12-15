@@ -1,5 +1,7 @@
 import { AppSettings, DatabaseHealth, Order, Product, User } from '@/types/models';
 
+export type DbMode = 'live' | 'test';
+
 export type SyncActionType =
   | 'order_create'
   | 'order_update'
@@ -31,6 +33,9 @@ export interface LocalCacheSnapshot {
 }
 
 export interface LocalDbDriver {
+  setMode(mode: DbMode): void;
+  getMode(): DbMode;
+  getDbName(): string;
   hydrateSnapshot(): Promise<LocalCacheSnapshot>;
   saveSessionMeta(meta: {
     user?: User | null;

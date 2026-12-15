@@ -51,6 +51,7 @@ export default function OrderDetailScreen() {
   const {
     user,
     isAdmin,
+    isTestMode,
     orders,
     drafts,
     products,
@@ -78,6 +79,7 @@ export default function OrderDetailScreen() {
   const [altPhone, setAltPhone] = useState('');
   const [address, setAddress] = useState('');
   const [cod, setCod] = useState('');
+  const [weightInput, setWeightInput] = useState('');
   const [invoice, setInvoice] = useState('');
   const [note, setNote] = useState('');
   const [deliveryType, setDeliveryType] = useState<0 | 1>(0);
@@ -107,6 +109,7 @@ export default function OrderDetailScreen() {
     setAltPhone(o.alternative_phone || '');
     setAddress(o.recipient_address);
     setCod(String(o.cod_amount));
+    setWeightInput(String(o.weight ?? settings.defaultOrderWeight ?? 0.5));
     setInvoice(o.invoice);
     setNote(o.note || '');
     setDeliveryType(o.delivery_type === 1 ? 1 : 0);
@@ -223,8 +226,9 @@ export default function OrderDetailScreen() {
   const isDraft = order.status === 'draft';
   const isPlaced = order.status === 'placed';
   const isOwner = Boolean(user?._id && order.createdBy === user._id);
-  const canModify = isDraft || isAdmin || (!isPlaced && isOwner);
-  const canDelete = !isPlaced && (isDraft || isAdmin || isOwner);
+  const canModify = isTestMode || isDraft || isAdmin || (!isPlaced && isOwner);
+  const canDelete = isTestMode || (!isPlaced && (isDraft || isAdmin || isOwner));
+  const displayWeight = order.weight ?? settings.defaultOrderWeight ?? 0.5;
   const addedAgo = formatRelativeTime(order.createdAt);
   const addedByLabel = isOwner ? 'You' : order.createdByName || 'Staff';
   const statusMeta = isDraft
@@ -265,13 +269,25 @@ export default function OrderDetailScreen() {
         ? cleanPhone.slice(2)
         : cleanPhone;
 
-    if (!name.trim() || !/^01\d{9}$/.test(normalizedPhone) || !address.trim()) {
+    if (!isTestMode && (!name.trim() || !/^01\d{9}$/.test(normalizedPhone) || !address.trim())) {
       showToast('Valid name, 11-digit 01 phone, and address are required', 'error');
+      return;
+    }
+    if (isTestMode && !name.trim()) {
+      showToast('Customer name is required', 'error');
       return;
     }
     const parsedCod = Number(toEnglishDigits(cod || '0'));
     if (Number.isNaN(parsedCod) || parsedCod < 0 || parsedCod > 1_000_000) {
       showToast('COD must be 0–1,000,000 BDT', 'error');
+      return;
+    }
+    const rawWeight = toEnglishDigits(weightInput).replace(',', '.').trim();
+    const parsedWeight = rawWeight
+      ? Number(rawWeight)
+      : Number(settings.defaultOrderWeight ?? 0.5);
+    if (Number.isNaN(parsedWeight) || parsedWeight <= 0 || parsedWeight > 1000) {
+      showToast('Weight must be between 0.01 and 1000 kg', 'error');
       return;
     }
 
@@ -281,10 +297,11 @@ export default function OrderDetailScreen() {
         id: order._id,
         invoice: invoice.trim(),
         recipient_name: name.trim(),
-        recipient_phone: normalizedPhone,
+        recipient_phone: normalizedPhone || phone.trim(),
         alternative_phone: altPhone.trim(),
         recipient_address: address.trim(),
         cod_amount: parsedCod,
+        weight: Math.round(parsedWeight * 1000) / 1000,
         delivery_type: deliveryType,
         exchange,
         products: selectedProducts,
@@ -562,13 +579,21 @@ export default function OrderDetailScreen() {
                       containerStyle={{ flex: 1 }}
                     />
                     <STextField
-                      label="Invoice"
-                      value={invoice}
-                      onChangeText={setInvoice}
-                      editable={!isPlaced}
+                      label="Weight (kg)"
+                      placeholder="0.5"
+                      value={weightInput}
+                      onChangeText={setWeightInput}
+                      keyboardType="decimal-pad"
                       containerStyle={{ flex: 1 }}
                     />
                   </View>
+
+                  <STextField
+                    label="Invoice"
+                    value={invoice}
+                    onChangeText={setInvoice}
+                    editable={isTestMode || !isPlaced}
+                  />
 
                   <STextField
                     label="Delivery Note"
@@ -637,6 +662,13 @@ export default function OrderDetailScreen() {
                           border={SteadfastTheme.tealBorder}
                         />
                       ) : null}
+                      <SStatusBadge
+                        label={`${displayWeight} kg`}
+                        icon="scale"
+                        color={SteadfastTheme.onSurfaceVariant}
+                        bg={SteadfastTheme.surfaceVariant}
+                        border={SteadfastTheme.outline}
+                      />
                     </View>
                     <View style={{ alignItems: 'flex-end' }}>
                       <Text style={[styles.codHero, SteadfastTheme.tabularNums]} selectable>

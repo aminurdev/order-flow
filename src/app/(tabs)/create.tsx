@@ -55,6 +55,7 @@ interface ValidationIssue {
 
 export default function CreateOrderScreen() {
   const {
+    isTestMode,
     settings,
     products,
     drafts,
@@ -101,10 +102,15 @@ export default function CreateOrderScreen() {
   const [editPhone, setEditPhone] = useState('');
   const [editAddress, setEditAddress] = useState('');
   const [editCod, setEditCod] = useState('');
+  const [editWeight, setEditWeight] = useState('');
   const [editProducts, setEditProducts] = useState<OrderProductItem[]>([]);
   const [editManualText, setEditManualText] = useState('');
   const [editNote, setEditNote] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
+
+  // Submit All summary bottom modal state (all order product names, copyable)
+  const [submittedSummaryOrders, setSubmittedSummaryOrders] = useState<Order[] | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const requiredFields = useMemo(
     () =>
@@ -215,7 +221,7 @@ export default function CreateOrderScreen() {
         requiredFields
       );
 
-      if (!check.isValid) {
+      if (!isTestMode && !check.isValid) {
         const reasons: string[] = [];
         if (check.missingFields.length > 0) {
           reasons.push(`Missing: ${check.missingFields.join(', ')}`);
@@ -232,9 +238,9 @@ export default function CreateOrderScreen() {
 
       return {
         invoice: draft.invoice,
-        recipient_name: draft.recipient_name,
-        recipient_phone: draft.recipient_phone,
-        recipient_address: draft.recipient_address,
+        recipient_name: draft.recipient_name || (isTestMode ? `Test Customer #${idx + 1}` : ''),
+        recipient_phone: draft.recipient_phone || (isTestMode ? '01700000000' : ''),
+        recipient_address: draft.recipient_address || (isTestMode ? 'Test Address' : ''),
         cod_amount: finalCod,
         products: combinedProducts,
         manualProductText: combinedManual,
@@ -244,7 +250,7 @@ export default function CreateOrderScreen() {
       };
     });
 
-    if (issues.length > 0) {
+    if (!isTestMode && issues.length > 0) {
       setPasteErrors(issues);
       triggerHaptic('error');
       showToast(
@@ -301,7 +307,7 @@ export default function CreateOrderScreen() {
       requiredFields
     );
 
-    if (!check.isValid) {
+    if (!isTestMode && !check.isValid) {
       const parts: string[] = [];
       if (check.missingFields.length > 0) {
         parts.push(`Missing: ${check.missingFields.join(', ')}`);
@@ -321,10 +327,10 @@ export default function CreateOrderScreen() {
       await createDraftsLocal([
         {
           invoice: invoice.trim() || undefined,
-          recipient_name: recipientName.trim(),
-          recipient_phone: normalizedPhone,
-          recipient_address: recipientAddress.trim(),
-          cod_amount: parsedCod,
+          recipient_name: recipientName.trim() || (isTestMode ? 'Test Customer' : ''),
+          recipient_phone: normalizedPhone || (isTestMode ? '01700000000' : ''),
+          recipient_address: recipientAddress.trim() || (isTestMode ? 'Test Address' : ''),
+          cod_amount: Number.isFinite(parsedCod) ? parsedCod : 0,
           products: formProducts,
           manualProductText: formManualText.trim(),
           note: note.trim(),
@@ -358,13 +364,13 @@ export default function CreateOrderScreen() {
     const cleaned = toEnglishDigits(order.recipient_phone).replace(/\D/g, '');
     const normalized =
       cleaned.startsWith('880') && cleaned.length === 13 ? cleaned.slice(2) : cleaned;
-    if (!/^01\d{9}$/.test(normalized)) {
+    if (!isTestMode && !/^01\d{9}$/.test(normalized)) {
       showToast('Invalid 11-digit phone number', 'error');
       return;
     }
     setCheckingRiskId(order._id);
     try {
-      const data = await api.steadfastFraudCheck(normalized);
+      const data = await api.steadfastFraudCheck(normalized || order.recipient_phone || '01700000000');
       setRiskById((prev) => ({ ...prev, [order._id]: data }));
       triggerHaptic('success');
     } catch (err: any) {
@@ -381,6 +387,7 @@ export default function CreateOrderScreen() {
     setEditPhone(order.recipient_phone);
     setEditAddress(order.recipient_address);
     setEditCod(String(order.cod_amount));
+    setEditWeight(String(order.weight ?? settings.defaultOrderWeight ?? 0.5));
     setEditProducts(order.products || []);
     setEditManualText(order.manualProductText || '');
     setEditNote(order.note || '');
@@ -397,6 +404,15 @@ export default function CreateOrderScreen() {
     const rawCodTrimmed = toEnglishDigits(editCod).trim();
     const parsedCod = rawCodTrimmed ? Number(rawCodTrimmed) : 0;
 
+    const rawWeight = toEnglishDigits(editWeight).replace(',', '.').trim();
+    const parsedWeight = rawWeight
+      ? Number(rawWeight)
+      : Number(settings.defaultOrderWeight ?? 0.5);
+    if (Number.isNaN(parsedWeight) || parsedWeight <= 0 || parsedWeight > 1000) {
+      showToast('Weight must be between 0.01 and 1000 kg', 'error');
+      return;
+    }
+
     const check = validateOrderFields(
       {
         recipient_name: editName,
@@ -411,7 +427,7 @@ export default function CreateOrderScreen() {
       requiredFields
     );
 
-    if (!check.isValid) {
+    if (!isTestMode && !check.isValid) {
       const msg = [
         check.missingFields.length > 0 ? `Missing: ${check.missingFields.join(', ')}` : '',
         ...check.warnings,
@@ -426,10 +442,11 @@ export default function CreateOrderScreen() {
     try {
       await updateDraftLocal({
         id: editingOrder._id,
-        recipient_name: editName.trim(),
-        recipient_phone: normalizedPhone,
-        recipient_address: editAddress.trim(),
-        cod_amount: parsedCod,
+        recipient_name: editName.trim() || (isTestMode ? 'Test Customer' : ''),
+        recipient_phone: normalizedPhone || editPhone.trim(),
+        recipient_address: editAddress.trim() || (isTestMode ? 'Test Address' : ''),
+        cod_amount: Number.isFinite(parsedCod) ? parsedCod : 0,
+        weight: Math.round(parsedWeight * 1000) / 1000,
         products: editProducts,
         manualProductText: editManualText.trim(),
         note: editNote.trim(),
@@ -477,6 +494,59 @@ export default function CreateOrderScreen() {
     }
   };
 
+  const extractOrderProductNames = (order: Order): string[] => {
+    const names: string[] = [];
+    for (const p of order.products || []) {
+      const cleanName = p.name.trim();
+      if (cleanName) {
+        names.push(p.quantity > 1 ? `${cleanName} ×${p.quantity}` : cleanName);
+      }
+    }
+    const manual = order.manualProductText?.trim();
+    if (manual) {
+      names.push(manual);
+    }
+    return names;
+  };
+
+  const handleCopyProductValue = async (text: string, key: string, toastLabel: string) => {
+    if (!text.trim()) return;
+    await Clipboard.setStringAsync(text).catch(() => {});
+    triggerHaptic('light');
+    setCopiedKey(key);
+    setTimeout(() => {
+      setCopiedKey((prev) => (prev === key ? null : prev));
+    }, 1500);
+    showToast(`${toastLabel} copied`, 'success');
+  };
+
+  const formatOrderCopyText = (
+    consignmentId: number | null | undefined,
+    productText: string
+  ): string => {
+    const cid = consignmentId ? String(consignmentId) : '';
+    const prod = productText.trim();
+    if (cid && prod) return `${cid} - ${prod}`;
+    return cid || prod;
+  };
+
+  const handleCopyAllSubmittedProducts = async () => {
+    if (!submittedSummaryOrders || submittedSummaryOrders.length === 0) return;
+    const allLines: string[] = [];
+    for (const order of submittedSummaryOrders) {
+      const names = extractOrderProductNames(order);
+      const line = formatOrderCopyText(order.consignment_id, names.join(', '));
+      if (line) {
+        allLines.push(line);
+      }
+    }
+    if (allLines.length === 0) {
+      showToast('No product names to copy', 'info');
+      return;
+    }
+    await handleCopyProductValue(allLines.join('\n'), '__all__', 'All items');
+  };
+
   const handleSubmitAll = async () => {
     if (drafts.length === 0 || submittingAll) return;
     setSubmittingAll(true);
@@ -489,7 +559,8 @@ export default function CreateOrderScreen() {
           : `${submitted.length} orders submitted`,
         'success'
       );
-      router.push('/(tabs)');
+      setCopiedKey(null);
+      setSubmittedSummaryOrders(submitted);
     } catch (err: any) {
       showToast(err?.message || 'Could not submit orders', 'error');
     } finally {
@@ -970,12 +1041,23 @@ export default function CreateOrderScreen() {
           multiline
           style={{ minHeight: 62 }}
         />
-        <STextField
-          label="COD Amount (৳)"
-          value={editCod}
-          onChangeText={setEditCod}
-          keyboardType="numeric"
-        />
+        <View style={styles.editTwoCol}>
+          <STextField
+            label="COD Amount (৳)"
+            value={editCod}
+            onChangeText={setEditCod}
+            keyboardType="numeric"
+            containerStyle={{ flex: 1 }}
+          />
+          <STextField
+            label="Weight (kg)"
+            placeholder="0.5"
+            value={editWeight}
+            onChangeText={setEditWeight}
+            keyboardType="decimal-pad"
+            containerStyle={{ flex: 1 }}
+          />
+        </View>
         <ProductPicker
           catalog={products}
           mode={settings.productInputMode}
@@ -997,6 +1079,185 @@ export default function CreateOrderScreen() {
           onPress={handleSaveEdit}
           style={{ marginTop: 6 }}
         />
+      </SModalSheet>
+
+      {/* Submit All Bottom Sheet: All Submitted Order Product Names (All Copyable) */}
+      <SModalSheet
+        visible={Boolean(submittedSummaryOrders)}
+        title="Submitted Order Products"
+        subtitle={
+          submittedSummaryOrders
+            ? `${submittedSummaryOrders.length} ${
+                submittedSummaryOrders.length === 1 ? 'order' : 'orders'
+              } submitted · Default weight ${settings.defaultOrderWeight ?? 0.5} kg · Tap any item to copy`
+            : undefined
+        }
+        onClose={() => setSubmittedSummaryOrders(null)}
+      >
+        <View style={styles.summaryTopBar}>
+          <Text style={styles.summaryCountText}>
+            {submittedSummaryOrders
+              ? `${submittedSummaryOrders.reduce(
+                  (sum, o) => sum + extractOrderProductNames(o).length,
+                  0
+                )} product item(s)`
+              : ''}
+          </Text>
+          <Pressable
+            onPress={handleCopyAllSubmittedProducts}
+            style={({ pressed }) => [
+              styles.summaryCopyAllPill,
+              copiedKey === '__all__' && styles.summaryCopyPillDone,
+              pressed && { opacity: 0.78 },
+            ]}
+          >
+            <MaterialIcons
+              name={copiedKey === '__all__' ? 'check' : 'content-copy'}
+              size={14}
+              color={copiedKey === '__all__' ? '#FFFFFF' : SteadfastTheme.primaryDark}
+            />
+            <Text
+              style={[
+                styles.summaryCopyAllText,
+                copiedKey === '__all__' && { color: '#FFFFFF' },
+              ]}
+            >
+              {copiedKey === '__all__' ? 'Copied All' : 'Copy All'}
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.summaryList}>
+          {(submittedSummaryOrders || []).map((order, orderIdx) => {
+            const productNames = extractOrderProductNames(order);
+            const fullLine = formatOrderCopyText(order.consignment_id, productNames.join(', '));
+            const orderKey = `order-${order._id}`;
+            const orderCopied = copiedKey === orderKey;
+
+            return (
+              <View key={order._id} style={styles.summaryOrderCard}>
+                <View style={styles.summaryOrderHead}>
+                  <View style={styles.summaryOrderNum}>
+                    <Text style={styles.summaryOrderNumText}>{orderIdx + 1}</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.summaryCustomerName} numberOfLines={1}>
+                      {order.recipient_name}
+                    </Text>
+                    <Text style={styles.summaryOrderMeta} numberOfLines={1}>
+                      {order.consignment_id ? `CN#${order.consignment_id} · ` : ''}
+                      {order.invoice} · {order.weight ?? settings.defaultOrderWeight ?? 0.5} kg ·{' '}
+                      {formatBDT(order.cod_amount)}
+                    </Text>
+                  </View>
+                  {productNames.length > 1 ? (
+                    <Pressable
+                      onPress={() =>
+                        handleCopyProductValue(fullLine, orderKey, `${order.recipient_name}'s products`)
+                      }
+                      style={({ pressed }) => [
+                        styles.summaryMiniCopyBtn,
+                        orderCopied && styles.summaryCopyPillDone,
+                        pressed && { opacity: 0.75 },
+                      ]}
+                      hitSlop={6}
+                    >
+                      <MaterialIcons
+                        name={orderCopied ? 'check' : 'content-copy'}
+                        size={13}
+                        color={orderCopied ? '#FFFFFF' : SteadfastTheme.primaryDark}
+                      />
+                      <Text
+                        style={[
+                          styles.summaryMiniCopyText,
+                          orderCopied && { color: '#FFFFFF' },
+                        ]}
+                      >
+                        {orderCopied ? 'Copied' : 'All'}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                {productNames.length > 0 ? (
+                  <View style={styles.summaryProductsWrap}>
+                    {productNames.map((prodName, pIdx) => {
+                      const itemKey = `${order._id}-${pIdx}`;
+                      const isCopied = copiedKey === itemKey;
+                      const copyValue = formatOrderCopyText(order.consignment_id, prodName);
+                      return (
+                        <Pressable
+                          key={itemKey}
+                          onPress={() => handleCopyProductValue(copyValue, itemKey, 'Product')}
+                          style={({ pressed }) => [
+                            styles.summaryProductRow,
+                            isCopied && styles.summaryProductRowCopied,
+                            pressed && { opacity: 0.78 },
+                          ]}
+                        >
+                          <MaterialIcons
+                            name="inventory-2"
+                            size={15}
+                            color={isCopied ? SteadfastTheme.success : SteadfastTheme.primaryDark}
+                          />
+                          <Text style={styles.summaryProductText} selectable>
+                            {copyValue}
+                          </Text>
+                          <MaterialIcons
+                            name={isCopied ? 'check-circle' : 'content-copy'}
+                            size={15}
+                            color={isCopied ? SteadfastTheme.success : SteadfastTheme.muted}
+                          />
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                ) : order.consignment_id ? (
+                  <Pressable
+                    onPress={() =>
+                      handleCopyProductValue(String(order.consignment_id), orderKey, 'Consignment ID')
+                    }
+                    style={({ pressed }) => [
+                      styles.summaryProductRow,
+                      orderCopied && styles.summaryProductRowCopied,
+                      pressed && { opacity: 0.78 },
+                    ]}
+                  >
+                    <MaterialIcons name="local-shipping" size={15} color={SteadfastTheme.primaryDark} />
+                    <Text style={styles.summaryProductText} selectable>
+                      {order.consignment_id}
+                    </Text>
+                    <MaterialIcons
+                      name={orderCopied ? 'check-circle' : 'content-copy'}
+                      size={15}
+                      color={orderCopied ? SteadfastTheme.success : SteadfastTheme.muted}
+                    />
+                  </Pressable>
+                ) : (
+                  <Text style={styles.summaryNoProduct}>No product name specified</Text>
+                )}
+              </View>
+            );
+          })}
+        </View>
+
+        <View style={styles.summaryFooterBtns}>
+          <SButton
+            label="Copy All Products"
+            icon="content-copy"
+            onPress={handleCopyAllSubmittedProducts}
+          />
+          <SButton
+            label="Go to Orders"
+            icon="arrow-forward"
+            variant="mint"
+            compact
+            onPress={() => {
+              setSubmittedSummaryOrders(null);
+              router.push('/(tabs)');
+            }}
+          />
+        </View>
       </SModalSheet>
     </View>
   );
@@ -1277,5 +1538,131 @@ const styles = StyleSheet.create({
     backgroundColor: SteadfastTheme.primary,
     borderRadius: SteadfastTheme.radius.sm,
     paddingVertical: 7,
+  },
+  editTwoCol: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  summaryTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  summaryCountText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: SteadfastTheme.onSurfaceVariant,
+  },
+  summaryCopyAllPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: SteadfastTheme.primaryContainer,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.primaryBorder,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: SteadfastTheme.radius.pill,
+  },
+  summaryCopyPillDone: {
+    backgroundColor: SteadfastTheme.success,
+    borderColor: SteadfastTheme.success,
+  },
+  summaryCopyAllText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: SteadfastTheme.primaryDark,
+  },
+  summaryList: {
+    gap: 10,
+  },
+  summaryOrderCard: {
+    backgroundColor: SteadfastTheme.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outlineVariant,
+    borderRadius: SteadfastTheme.radius.md,
+    borderCurve: 'continuous',
+    padding: 12,
+    gap: 8,
+  },
+  summaryOrderHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  summaryOrderNum: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: SteadfastTheme.primaryContainer,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  summaryOrderNumText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: SteadfastTheme.primaryDark,
+  },
+  summaryCustomerName: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: SteadfastTheme.onSurface,
+  },
+  summaryOrderMeta: {
+    fontSize: 11.5,
+    color: SteadfastTheme.muted,
+    marginTop: 1,
+  },
+  summaryMiniCopyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: SteadfastTheme.primaryContainer,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.primaryBorder,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: SteadfastTheme.radius.pill,
+  },
+  summaryMiniCopyText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: SteadfastTheme.primaryDark,
+  },
+  summaryProductsWrap: {
+    gap: 6,
+  },
+  summaryProductRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: SteadfastTheme.surface,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.outline,
+    borderRadius: SteadfastTheme.radius.sm,
+    borderCurve: 'continuous',
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+  },
+  summaryProductRowCopied: {
+    backgroundColor: SteadfastTheme.successContainer,
+    borderColor: SteadfastTheme.successBorder,
+  },
+  summaryProductText: {
+    flex: 1,
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: SteadfastTheme.onSurface,
+  },
+  summaryNoProduct: {
+    fontSize: 12.5,
+    fontStyle: 'italic',
+    color: SteadfastTheme.muted,
+    paddingHorizontal: 4,
+  },
+  summaryFooterBtns: {
+    marginTop: 16,
+    gap: 10,
   },
 });

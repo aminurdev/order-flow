@@ -4,6 +4,7 @@ import React, {
   use,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -22,11 +23,17 @@ import {
   CreateProductInput,
   getApiBaseUrl,
   setApiAuthToken,
+  setApiTestMode,
   setCustomApiUrl,
   UpdateOrderInput,
   UpdateProductInput,
 } from '@/services/api';
 import { generateClientObjectId, localDb } from '@/services/local-db';
+import {
+  buildTestHealth,
+  hydrateOrSeedTestDb,
+  resetTestDatabase,
+} from '@/services/test-mode-service';
 import { tokenStorage } from '@/services/token-storage';
 import {
   AppSettings,
@@ -53,9 +60,72 @@ interface ToastState {
   type: 'info' | 'success' | 'error';
 }
 
+type ShowToastFn = (message: string, type?: 'info' | 'success' | 'error') => void;
+
+function ToastOverlay({
+  register,
+}: {
+  register: (fn: ShowToastFn | null) => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const show: ShowToastFn = (message, type = 'info') => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+      setToast({ id: Date.now(), message, type });
+      timerRef.current = setTimeout(() => {
+        setToast(null);
+      }, 2800);
+    };
+    register(show);
+    return () => {
+      register(null);
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, [register]);
+
+  if (!toast) return null;
+
+  return (
+    <View
+      pointerEvents="none"
+      style={[styles.toastWrap, { bottom: Math.max(insets.bottom, 16) + 74 }]}
+    >
+      <Animated.View
+        key={toast.id}
+        entering={TOAST_ENTER}
+        exiting={TOAST_EXIT}
+        style={[
+          styles.toastPill,
+          toast.type === 'error' && styles.toastError,
+          toast.type === 'success' && styles.toastSuccess,
+        ]}
+      >
+        <MaterialIcons
+          name={
+            toast.type === 'success'
+              ? 'check-circle'
+              : toast.type === 'error'
+              ? 'error-outline'
+              : 'info-outline'
+          }
+          size={18}
+          color="#FFFFFF"
+        />
+        <Text style={styles.toastText} selectable>
+          {toast.message}
+        </Text>
+      </Animated.View>
+    </View>
+  );
+}
+
 interface AppContextValue {
   user: User | null;
   isAdmin: boolean;
+  isTestMode: boolean;
   isBooting: boolean;
   settings: AppSettings;
   health: DatabaseHealth | null;
@@ -78,6 +148,9 @@ interface AppContextValue {
 
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  enterTestMode: () => Promise<void>;
+  exitTestMode: () => Promise<void>;
+  resetTestData: () => Promise<void>;
   saveApiUrl: (url: string) => Promise<void>;
   syncNow: (opts?: { silent?: boolean }) => Promise<void>;
   refreshAll: () => Promise<void>;
@@ -122,16 +195,38 @@ const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   requiredOrderFields: ['recipient_name', 'recipient_phone', 'recipient_address'],
   autoCalculateCodFromProducts: true,
   defaultDeliveryCharge: 0,
+  defaultOrderWeight: 0.5,
   invoicePrefix: 'ORD',
   steadfastBaseUrl: 'https://portal.packzy.com/api/v1',
   hasSteadfastCredentials: false,
 };
 
+function normalizeWeightValue(raw?: number | null, fallback = 0.5): number {
+  const n = Number(raw);
+  if (Number.isFinite(n) && n > 0 && n <= 1000) {
+    return Math.round(n * 1000) / 1000;
+  }
+  const fb = Number(fallback);
+  if (Number.isFinite(fb) && fb > 0 && fb <= 1000) {
+    return Math.round(fb * 1000) / 1000;
+  }
+  return 0.5;
+}
+
+function normalizeSettings(raw?: Partial<AppSettings> | null): AppSettings {
+  const merged: AppSettings = {
+    ...DEFAULT_CLIENT_SETTINGS,
+    ...(raw || {}),
+  };
+  merged.defaultOrderWeight = normalizeWeightValue(merged.defaultOrderWeight, 0.5);
+  return merged;
+}
+
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const insets = useSafeAreaInsets();
   const [user, setUser] = useState<User | null>(null);
+  const [isTestMode, setIsTestMode] = useState(false);
   const [isBooting, setIsBooting] = useState(true);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_CLIENT_SETTINGS);
   const [health, setHealth] = useState<DatabaseHealth | null>(null);
@@ -157,15 +252,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
-  const [toast, setToast] = useState<ToastState | null>(null);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastHandlerRef = useRef<ShowToastFn | null>(null);
+  const registerToastHandler = useCallback((fn: ShowToastFn | null) => {
+    toastHandlerRef.current = fn;
+  }, []);
   const syncInFlightRef = useRef<Promise<void> | null>(null);
   const lastSyncAttemptRef = useRef<number>(0);
+  const isTestModeRef = useRef(false);
+  const modeVersionRef = useRef(0);
   const userRef = useRef<User | null>(null);
   const settingsRef = useRef<AppSettings>(DEFAULT_CLIENT_SETTINGS);
   const ordersRef = useRef<Order[]>([]);
   const draftsRef = useRef<Order[]>([]);
   const productsRef = useRef<Product[]>([]);
+  const usersRef = useRef<User[]>([]);
 
   useEffect(() => {
     userRef.current = user;
@@ -182,14 +282,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     productsRef.current = products;
   }, [products]);
+  useEffect(() => {
+    usersRef.current = users;
+  }, [users]);
 
   const showToast = useCallback(
     (message: string, type: 'info' | 'success' | 'error' = 'info') => {
-      if (toastTimer.current) clearTimeout(toastTimer.current);
-      setToast({ id: Date.now(), message, type });
-      toastTimer.current = setTimeout(() => {
-        setToast(null);
-      }, 2800);
+      toastHandlerRef.current?.(message, type);
+    },
+    []
+  );
+
+  const updateTestHealthCounts = useCallback(
+    (counts?: { orders?: number; products?: number; users?: number }) => {
+      if (!isTestModeRef.current) return;
+      const nextHealth = buildTestHealth({
+        orders: counts?.orders ?? ordersRef.current.length,
+        products: counts?.products ?? productsRef.current.length,
+        users: counts?.users ?? usersRef.current.length,
+      });
+      setHealth(nextHealth);
+      void localDb.saveSessionMeta({ health: nextHealth }).catch(() => {});
     },
     []
   );
@@ -219,12 +332,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    * Two-way background sync engine:
    * 1. Flushes queued local mutations to production MongoDB in FIFO order.
    * 2. Pulls latest production snapshot via single GET /api/sync and writes atomically to local SQLite.
+   * In Test Mode, never touches network — refreshes directly from isolated Test SQLite DB.
    */
   const syncNow = useCallback(
     async (opts: { silent?: boolean } = {}) => {
+      if (isTestModeRef.current) {
+        setIsSyncing(true);
+        try {
+          const snap = await hydrateOrSeedTestDb();
+          if (!isTestModeRef.current) return;
+          setUser(snap.user);
+          setSettings(normalizeSettings(snap.settings));
+          setHealth(snap.health);
+          setOrders(snap.orders);
+          setDrafts(snap.drafts || []);
+          setHasLoadedOrders(true);
+          setOrdersError(null);
+          setProducts(snap.products);
+          setHasLoadedProducts(true);
+          setProductsError(null);
+          setUsers(snap.users);
+          setLastSyncedAt(new Date().toISOString());
+          setPendingSyncCount(0);
+        } finally {
+          setIsSyncing(false);
+        }
+        return;
+      }
+
       if (syncInFlightRef.current) {
         return syncInFlightRef.current;
       }
+
+      const startVersion = modeVersionRef.current;
+      const isStale = () => modeVersionRef.current !== startVersion || isTestModeRef.current;
 
       const task = (async () => {
         lastSyncAttemptRef.current = Date.now();
@@ -235,35 +376,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         try {
           // Phase 1: Push pending local writes to production DB
           const queue = await localDb.getSyncQueue();
+          if (isStale()) return;
           setPendingSyncCount(queue.length);
 
           for (const item of queue) {
+            if (isStale()) return;
             try {
               if (item.action === 'order_create') {
                 const res = await api.createOrders(item.payload.orders);
+                if (isStale()) return;
                 const createdList = Array.isArray(res.data) ? res.data : [res.data];
                 await localDb.upsertOrders(createdList);
               } else if (item.action === 'order_update') {
                 const updated = await api.updateOrder(item.payload);
+                if (isStale()) return;
                 await localDb.upsertOrders([updated]);
               } else if (item.action === 'order_delete') {
                 await api.deleteOrder(item.payload.id);
+                if (isStale()) return;
               } else if (item.action === 'product_create') {
                 const created = await api.createProduct(item.payload);
+                if (isStale()) return;
                 await localDb.upsertProduct(created);
               } else if (item.action === 'product_update') {
                 const updated = await api.updateProduct(item.payload);
+                if (isStale()) return;
                 await localDb.upsertProduct(updated);
               } else if (item.action === 'product_delete') {
                 await api.deleteProduct(item.payload.id);
+                if (isStale()) return;
               } else if (item.action === 'settings_update') {
                 const updated = await api.updateSettings(item.payload);
-                await localDb.saveSessionMeta({ settings: updated });
+                if (isStale()) return;
+                await localDb.saveSessionMeta({ settings: normalizeSettings(updated) });
               }
 
               await localDb.removeSyncItem(item.id);
               setPendingSyncCount((prev) => Math.max(0, prev - 1));
             } catch (err: any) {
+              if (isStale()) return;
               if (err instanceof ApiError && err.status === 401) {
                 authExpired = true;
                 break;
@@ -286,6 +437,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             }
           }
 
+          if (isStale()) return;
+
           if (authExpired) {
             await clearSessionState();
             showToast('Session expired. Please sign in again.', 'error');
@@ -296,18 +449,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           // so local optimistic changes are never overwritten while offline.
           if (!queueBlockedByNetwork) {
             const snapshot = await api.syncAll();
+            if (isStale()) return;
+            const normalizedSettings = normalizeSettings(snapshot.settings);
             await localDb.saveFullSyncSnapshot({
               user: snapshot.user,
-              settings: snapshot.settings,
+              settings: normalizedSettings,
               health: snapshot.health,
               orders: snapshot.orders,
               products: snapshot.products,
               users: snapshot.users,
               syncedAt: snapshot.syncedAt,
             });
+            if (isStale()) return;
 
             setUser(snapshot.user);
-            setSettings(snapshot.settings);
+            setSettings(normalizedSettings);
             setHealth(snapshot.health);
             setOrders(snapshot.orders);
             setHasLoadedOrders(true);
@@ -322,6 +478,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             setPendingSyncCount(0);
           }
         } catch (err: any) {
+          if (isStale()) return;
           if (err instanceof ApiError && err.status === 401) {
             await clearSessionState();
             showToast('Session expired. Please sign in again.', 'error');
@@ -331,7 +488,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             showToast(err?.message || 'Could not sync with server', 'error');
           }
         } finally {
-          setIsSyncing(false);
+          if (!isStale()) {
+            setIsSyncing(false);
+          }
           syncInFlightRef.current = null;
         }
       })();
@@ -342,16 +501,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [clearSessionState, showToast]
   );
 
-  // Instant Cold Start (< 30ms): hydrate from local SQLite DB, hide SplashScreen immediately,
-  // and run background sync without blocking UI.
+  // Instant Cold Start (< 30ms): hydrate from local SQLite DB (or Test SQLite DB if Test Mode is active),
+  // hide SplashScreen immediately, and run background sync without blocking UI in Live Mode.
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const [savedApiUrl, storedToken, cached] = await Promise.all([
+        const [savedApiUrl, savedTestMode, storedToken] = await Promise.all([
           tokenStorage.getApiUrl().catch(() => null),
+          tokenStorage.getTestMode().catch(() => false),
           tokenStorage.getToken().catch(() => null),
-          localDb.hydrateSnapshot().catch(() => null),
         ]);
 
         if (!active) return;
@@ -361,13 +520,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setApiBaseUrl(getApiBaseUrl());
         }
 
+        if (savedTestMode) {
+          localDb.setMode('test');
+          setApiTestMode(true);
+          isTestModeRef.current = true;
+          setIsTestMode(true);
+
+          const snap = await hydrateOrSeedTestDb();
+          if (!active) return;
+
+          setUser(snap.user);
+          setSettings(normalizeSettings(snap.settings));
+          setHealth(snap.health);
+          setOrders(snap.orders);
+          setDrafts(snap.drafts || []);
+          setHasLoadedOrders(true);
+          setProducts(snap.products);
+          setHasLoadedProducts(true);
+          setUsers(snap.users);
+          setLastSyncedAt(snap.lastSyncedAt);
+          setPendingSyncCount(0);
+          setIsBooting(false);
+          return;
+        }
+
+        localDb.setMode('live');
+        setApiTestMode(false);
+        isTestModeRef.current = false;
+        setIsTestMode(false);
+
+        const cached = await localDb.hydrateSnapshot().catch(() => null);
+        if (!active) return;
+
         if (storedToken) {
           setApiAuthToken(storedToken);
 
           if (cached?.user) {
             // Hydrate entire workspace instantly from local SQLite DB!
             setUser(cached.user);
-            if (cached.settings) setSettings(cached.settings);
+            if (cached.settings) setSettings(normalizeSettings(cached.settings));
             if (cached.health) setHealth(cached.health);
             setOrders(cached.orders);
             setDrafts(cached.drafts || []);
@@ -388,9 +579,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           try {
             const snapshot = await api.syncAll();
             if (!active) return;
+            const normalizedSettings = normalizeSettings(snapshot.settings);
             await localDb.saveFullSyncSnapshot({
               user: snapshot.user,
-              settings: snapshot.settings,
+              settings: normalizedSettings,
               health: snapshot.health,
               orders: snapshot.orders,
               products: snapshot.products,
@@ -398,7 +590,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               syncedAt: snapshot.syncedAt,
             });
             setUser(snapshot.user);
-            setSettings(snapshot.settings);
+            setSettings(normalizedSettings);
             setHealth(snapshot.health);
             setOrders(snapshot.orders);
             setHasLoadedOrders(true);
@@ -423,13 +615,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [syncNow]);
 
-  // Automatic background sync when returning to foreground + periodic interval while logged in
+  // Automatic background sync when returning to foreground + periodic interval while logged in (Live Mode only)
   useEffect(() => {
-    if (!user) return;
+    if (!user || isTestMode) return;
 
     const handleAppState = (nextState: AppStateStatus) => {
       if (
         nextState === 'active' &&
+        !isTestModeRef.current &&
         Date.now() - lastSyncAttemptRef.current > RESUME_SYNC_DEBOUNCE_MS
       ) {
         void syncNow({ silent: true });
@@ -438,7 +631,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const sub = AppState.addEventListener('change', handleAppState);
     const interval = setInterval(() => {
-      if (AppState.currentState === 'active') {
+      if (AppState.currentState === 'active' && !isTestModeRef.current) {
         void syncNow({ silent: true });
       }
     }, BACKGROUND_SYNC_INTERVAL_MS);
@@ -447,9 +640,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       sub.remove();
       clearInterval(interval);
     };
-  }, [user, syncNow]);
+  }, [user, isTestMode, syncNow]);
 
   const triggerBackgroundSync = useCallback(() => {
+    if (isTestModeRef.current) return;
     void syncNow({ silent: true });
   }, [syncNow]);
 
@@ -474,7 +668,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [syncNow]);
 
   const refreshUsers = useCallback(async () => {
-    if (userRef.current?.role !== 'admin') return;
+    if (!isTestModeRef.current && userRef.current?.role !== 'admin') return;
     try {
       const list = await api.listUsers();
       setUsers(list);
@@ -486,7 +680,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const refreshSettings = useCallback(async () => {
     try {
-      const next = await api.getSettings();
+      const next = normalizeSettings(await api.getSettings());
       setSettings(next);
       await localDb.saveSessionMeta({ settings: next });
     } catch {
@@ -539,13 +733,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Fast Login: 1 single HTTP round-trip returns token + user + settings + orders + products + users
   const login = useCallback(
     async (email: string, password: string) => {
+      modeVersionRef.current += 1;
+      localDb.setMode('live');
+      setApiTestMode(false);
+      isTestModeRef.current = false;
+      setIsTestMode(false);
+      await tokenStorage.setTestMode(false);
+
       const res = await api.login(email, password);
+      const normalizedSettings = normalizeSettings(res.settings);
       setApiAuthToken(res.token);
       await Promise.all([
         tokenStorage.setToken(res.token),
         localDb.saveFullSyncSnapshot({
           user: res.user,
-          settings: res.settings,
+          settings: normalizedSettings,
           health: res.health,
           orders: res.orders || [],
           products: res.products || [],
@@ -555,15 +757,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ]);
 
       setUser(res.user);
-      setSettings(res.settings);
+      setSettings(normalizedSettings);
       setHealth(res.health);
       setOrders(res.orders || []);
+      setDrafts([]);
       setHasLoadedOrders(true);
       setOrdersError(null);
       setProducts(res.products || []);
       setHasLoadedProducts(true);
       setProductsError(null);
       if (res.users) setUsers(res.users);
+      setSteadfastBalance(null);
       setLastSyncedAt(res.syncedAt || new Date().toISOString());
       setPendingSyncCount(0);
       showToast(`Welcome, ${res.user.name}`, 'success');
@@ -571,10 +775,114 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
+  const enterTestMode = useCallback(async () => {
+    modeVersionRef.current += 1;
+    setIsSyncing(false);
+    localDb.setMode('test');
+    setApiTestMode(true);
+    isTestModeRef.current = true;
+    setIsTestMode(true);
+    await tokenStorage.setTestMode(true);
+
+    const snap = await hydrateOrSeedTestDb();
+    setUser(snap.user);
+    setSettings(normalizeSettings(snap.settings));
+    setHealth(snap.health);
+    setOrders(snap.orders);
+    setDrafts(snap.drafts || []);
+    setHasLoadedOrders(true);
+    setOrdersError(null);
+    setProducts(snap.products);
+    setHasLoadedProducts(true);
+    setProductsError(null);
+    setUsers(snap.users);
+    setSteadfastBalance(null);
+    setLastSyncedAt(snap.lastSyncedAt);
+    setPendingSyncCount(0);
+    showToast('Test Mode ON · Isolated local SQLite DB', 'success');
+  }, [showToast]);
+
+  const exitTestMode = useCallback(async () => {
+    modeVersionRef.current += 1;
+    setIsSyncing(false);
+    localDb.setMode('live');
+    setApiTestMode(false);
+    isTestModeRef.current = false;
+    setIsTestMode(false);
+    await tokenStorage.setTestMode(false);
+
+    const [storedToken, cached] = await Promise.all([
+      tokenStorage.getToken().catch(() => null),
+      localDb.hydrateSnapshot().catch(() => null),
+    ]);
+
+    setSteadfastBalance(null);
+
+    if (storedToken && cached?.user) {
+      setApiAuthToken(storedToken);
+      setUser(cached.user);
+      setSettings(normalizeSettings(cached.settings));
+      setHealth(cached.health);
+      setOrders(cached.orders);
+      setDrafts(cached.drafts || []);
+      setHasLoadedOrders(true);
+      setOrdersError(null);
+      setProducts(cached.products);
+      setHasLoadedProducts(true);
+      setProductsError(null);
+      setUsers(cached.users);
+      setLastSyncedAt(cached.lastSyncedAt);
+      setPendingSyncCount(cached.pendingSyncCount);
+      showToast('Returned to Live Mode', 'info');
+      void syncNow({ silent: true });
+      return;
+    }
+
+    setApiAuthToken(storedToken || null);
+    setUser(null);
+    setSettings(DEFAULT_CLIENT_SETTINGS);
+    setHealth(null);
+    setOrders([]);
+    setDrafts([]);
+    setHasLoadedOrders(false);
+    setOrdersError(null);
+    setProducts([]);
+    setHasLoadedProducts(false);
+    setProductsError(null);
+    setUsers([]);
+    setLastSyncedAt(null);
+    setPendingSyncCount(0);
+    showToast('Exited Test Mode', 'info');
+  }, [showToast, syncNow]);
+
+  const resetTestData = useCallback(async () => {
+    if (!isTestModeRef.current) return;
+    const snap = await resetTestDatabase();
+    setUser(snap.user);
+    setSettings(normalizeSettings(snap.settings));
+    setHealth(snap.health);
+    setOrders(snap.orders);
+    setDrafts(snap.drafts || []);
+    setHasLoadedOrders(true);
+    setOrdersError(null);
+    setProducts(snap.products);
+    setHasLoadedProducts(true);
+    setProductsError(null);
+    setUsers(snap.users);
+    setSteadfastBalance(null);
+    setLastSyncedAt(snap.lastSyncedAt);
+    setPendingSyncCount(0);
+    showToast('Test SQLite database reset to sample data', 'success');
+  }, [showToast]);
+
   const logout = useCallback(async () => {
+    if (isTestModeRef.current) {
+      await exitTestMode();
+      return;
+    }
     await clearSessionState();
     showToast('Signed out', 'info');
-  }, [clearSessionState, showToast]);
+  }, [clearSessionState, exitTestMode, showToast]);
 
   // --- LOCAL-ONLY DRAFT WORKFLOW (NOT POSTED TO PRODUCTION DB UNTIL VERIFIED) ---
 
@@ -598,6 +906,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         recipient_email: item.recipient_email?.trim() || undefined,
         recipient_address: item.recipient_address.trim(),
         cod_amount: Number(item.cod_amount || 0),
+        ...(item.weight !== undefined
+          ? { weight: normalizeWeightValue(item.weight, currentSettings.defaultOrderWeight) }
+          : {}),
         delivery_type: item.delivery_type === 1 ? 1 : 0,
         exchange: Boolean(item.exchange),
         products: item.products || [],
@@ -652,6 +963,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ? { recipient_address: payload.recipient_address }
           : {}),
         ...(payload.cod_amount !== undefined ? { cod_amount: payload.cod_amount } : {}),
+        ...(payload.weight !== undefined
+          ? { weight: normalizeWeightValue(payload.weight, settingsRef.current.defaultOrderWeight) }
+          : {}),
         ...(payload.delivery_type !== undefined
           ? { delivery_type: payload.delivery_type }
           : {}),
@@ -692,6 +1006,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           (item.invoice || '').trim().replace(/[^a-zA-Z0-9_-]/g, '') ||
           generateInvoiceId(currentSettings.invoicePrefix || 'ORD');
 
+        const resolvedWeight = normalizeWeightValue(
+          item.weight,
+          currentSettings.defaultOrderWeight
+        );
+
         return {
           _id: id,
           invoice,
@@ -701,6 +1020,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           recipient_email: item.recipient_email?.trim() || undefined,
           recipient_address: item.recipient_address.trim(),
           cod_amount: Number(item.cod_amount || 0),
+          weight: resolvedWeight,
           delivery_type: item.delivery_type === 1 ? 1 : 0,
           exchange: Boolean(item.exchange),
           products: item.products || [],
@@ -726,10 +1046,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       // 1. Write immediately to local SQLite DB + React state (0ms UX)
       await localDb.upsertOrders(createdOrders);
+      const nextCount = ordersRef.current.length + createdOrders.length;
       setOrders((prev) => [...createdOrders, ...prev]);
       setHasLoadedOrders(true);
 
-      // 2. Queue sync to production MongoDB in background
+      // 2. In Test Mode, keep everything 100% local in Test SQLite DB (no sync queue)
+      if (isTestModeRef.current) {
+        updateTestHealthCounts({ orders: nextCount });
+        return createdOrders;
+      }
+
+      // 3. Queue sync to production MongoDB in background
       await localDb.enqueueSync('order_create', {
         orders: createdOrders.map((o) => ({
           _id: o._id,
@@ -740,6 +1067,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           recipient_email: o.recipient_email,
           recipient_address: o.recipient_address,
           cod_amount: o.cod_amount,
+          weight: o.weight,
           delivery_type: o.delivery_type,
           exchange: o.exchange,
           products: o.products,
@@ -755,7 +1083,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       return createdOrders;
     },
-    [triggerBackgroundSync]
+    [triggerBackgroundSync, updateTestHealthCounts]
   );
 
   const verifyDraftToOrder = useCallback(
@@ -774,6 +1102,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           recipient_email: target.recipient_email,
           recipient_address: target.recipient_address,
           cod_amount: target.cod_amount,
+          weight: target.weight,
           delivery_type: target.delivery_type,
           exchange: target.exchange,
           products: target.products,
@@ -806,6 +1135,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         recipient_email: d.recipient_email,
         recipient_address: d.recipient_address,
         cod_amount: d.cod_amount,
+        weight: d.weight,
         delivery_type: d.delivery_type,
         exchange: d.exchange,
         products: d.products,
@@ -847,6 +1177,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ? { recipient_address: payload.recipient_address }
           : {}),
         ...(payload.cod_amount !== undefined ? { cod_amount: payload.cod_amount } : {}),
+        ...(payload.weight !== undefined
+          ? { weight: normalizeWeightValue(payload.weight, settingsRef.current.defaultOrderWeight) }
+          : {}),
         ...(payload.delivery_type !== undefined
           ? { delivery_type: payload.delivery_type }
           : {}),
@@ -863,6 +1196,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await localDb.upsertOrders([updated]);
       setOrders((prev) => prev.map((o) => (o._id === updated._id ? updated : o)));
 
+      if (isTestModeRef.current) {
+        return updated;
+      }
+
       await localDb.enqueueSync('order_update', payload);
       setPendingSyncCount((c) => c + 1);
       triggerBackgroundSync();
@@ -875,13 +1212,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const deleteOrderLocal = useCallback(
     async (id: string): Promise<void> => {
       await localDb.deleteOrder(id);
+      const nextCount = Math.max(0, ordersRef.current.length - 1);
       setOrders((prev) => prev.filter((o) => o._id !== id));
+
+      if (isTestModeRef.current) {
+        updateTestHealthCounts({ orders: nextCount });
+        return;
+      }
 
       await localDb.enqueueSync('order_delete', { id });
       setPendingSyncCount((c) => c + 1);
       triggerBackgroundSync();
     },
-    [triggerBackgroundSync]
+    [triggerBackgroundSync, updateTestHealthCounts]
   );
 
   const upsertOrdersCache = useCallback(async (incoming: Order[]) => {
@@ -914,8 +1257,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       };
 
       await localDb.upsertProduct(product);
+      const nextCount = productsRef.current.length + 1;
       setProducts((prev) => [product, ...prev]);
       setHasLoadedProducts(true);
+
+      if (isTestModeRef.current) {
+        updateTestHealthCounts({ products: nextCount });
+        return product;
+      }
 
       await localDb.enqueueSync('product_create', {
         _id: product._id,
@@ -931,7 +1280,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       return product;
     },
-    [triggerBackgroundSync]
+    [triggerBackgroundSync, updateTestHealthCounts]
   );
 
   const updateProductLocal = useCallback(
@@ -952,6 +1301,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await localDb.upsertProduct(updated);
       setProducts((prev) => prev.map((p) => (p._id === updated._id ? updated : p)));
 
+      if (isTestModeRef.current) {
+        return updated;
+      }
+
       await localDb.enqueueSync('product_update', payload);
       setPendingSyncCount((c) => c + 1);
       triggerBackgroundSync();
@@ -964,41 +1317,62 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const deleteProductLocal = useCallback(
     async (id: string): Promise<void> => {
       await localDb.deleteProduct(id);
+      const nextCount = Math.max(0, productsRef.current.length - 1);
       setProducts((prev) => prev.filter((p) => p._id !== id));
+
+      if (isTestModeRef.current) {
+        updateTestHealthCounts({ products: nextCount });
+        return;
+      }
 
       await localDb.enqueueSync('product_delete', { id });
       setPendingSyncCount((c) => c + 1);
       triggerBackgroundSync();
     },
-    [triggerBackgroundSync]
+    [triggerBackgroundSync, updateTestHealthCounts]
   );
 
-  const upsertUserCache = useCallback(async (u: User) => {
-    await localDb.upsertUser(u);
-    setUsers((prev) => {
-      const exists = prev.some((x) => x._id === u._id);
-      return exists ? prev.map((x) => (x._id === u._id ? u : x)) : [u, ...prev];
-    });
-  }, []);
+  const upsertUserCache = useCallback(
+    async (u: User) => {
+      await localDb.upsertUser(u);
+      const exists = usersRef.current.some((x) => x._id === u._id);
+      const nextCount = exists ? usersRef.current.length : usersRef.current.length + 1;
+      setUsers((prev) => {
+        const found = prev.some((x) => x._id === u._id);
+        return found ? prev.map((x) => (x._id === u._id ? u : x)) : [u, ...prev];
+      });
+      updateTestHealthCounts({ users: nextCount });
+    },
+    [updateTestHealthCounts]
+  );
 
-  const deleteUserCache = useCallback(async (id: string) => {
-    await localDb.deleteUser(id);
-    setUsers((prev) => prev.filter((x) => x._id !== id));
-  }, []);
+  const deleteUserCache = useCallback(
+    async (id: string) => {
+      await localDb.deleteUser(id);
+      const nextCount = Math.max(0, usersRef.current.length - 1);
+      setUsers((prev) => prev.filter((x) => x._id !== id));
+      updateTestHealthCounts({ users: nextCount });
+    },
+    [updateTestHealthCounts]
+  );
 
   const updateSettings = useCallback(
     async (patch: Partial<AppSettings>): Promise<AppSettings> => {
-      const next: AppSettings = {
+      const next: AppSettings = normalizeSettings({
         ...settingsRef.current,
         ...patch,
         updatedAt: new Date().toISOString(),
-      };
-      next.hasSteadfastCredentials = Boolean(
-        next.steadfastApiKey?.trim() && next.steadfastSecretKey?.trim()
-      );
+      });
+      next.hasSteadfastCredentials = isTestModeRef.current
+        ? true
+        : Boolean(next.steadfastApiKey?.trim() && next.steadfastSecretKey?.trim());
 
       setSettings(next);
       await localDb.saveSessionMeta({ settings: next });
+
+      if (isTestModeRef.current) {
+        return next;
+      }
 
       await localDb.enqueueSync('settings_update', patch);
       setPendingSyncCount((c) => c + 1);
@@ -1009,92 +1383,120 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [triggerBackgroundSync]
   );
 
+  const contextValue = useMemo<AppContextValue>(
+    () => ({
+      user,
+      isAdmin: isTestMode || user?.role === 'admin',
+      isTestMode,
+      isBooting,
+      settings,
+      health,
+      products,
+      orders,
+      drafts,
+      users,
+      loadingOrders,
+      hasLoadedOrders,
+      ordersError,
+      loadingProducts,
+      hasLoadedProducts,
+      productsError,
+      steadfastBalance,
+      loadingBalance,
+      apiBaseUrl,
+      isSyncing,
+      pendingSyncCount,
+      lastSyncedAt,
+      login,
+      logout,
+      enterTestMode,
+      exitTestMode,
+      resetTestData,
+      saveApiUrl,
+      syncNow,
+      refreshAll,
+      refreshOrders,
+      refreshProducts,
+      refreshUsers,
+      refreshSettings,
+      refreshHealth,
+      refreshBalance,
+      createDraftsLocal,
+      updateDraftLocal,
+      deleteDraftLocal,
+      verifyDraftToOrder,
+      verifyAllDrafts,
+      createOrdersLocal,
+      updateOrderLocal,
+      deleteOrderLocal,
+      upsertOrdersCache,
+      createProductLocal,
+      updateProductLocal,
+      deleteProductLocal,
+      upsertUserCache,
+      deleteUserCache,
+      updateSettings,
+      showToast,
+    }),
+    [
+      user,
+      isTestMode,
+      isBooting,
+      settings,
+      health,
+      products,
+      orders,
+      drafts,
+      users,
+      loadingOrders,
+      hasLoadedOrders,
+      ordersError,
+      loadingProducts,
+      hasLoadedProducts,
+      productsError,
+      steadfastBalance,
+      loadingBalance,
+      apiBaseUrl,
+      isSyncing,
+      pendingSyncCount,
+      lastSyncedAt,
+      login,
+      logout,
+      enterTestMode,
+      exitTestMode,
+      resetTestData,
+      saveApiUrl,
+      syncNow,
+      refreshAll,
+      refreshOrders,
+      refreshProducts,
+      refreshUsers,
+      refreshSettings,
+      refreshHealth,
+      refreshBalance,
+      createDraftsLocal,
+      updateDraftLocal,
+      deleteDraftLocal,
+      verifyDraftToOrder,
+      verifyAllDrafts,
+      createOrdersLocal,
+      updateOrderLocal,
+      deleteOrderLocal,
+      upsertOrdersCache,
+      createProductLocal,
+      updateProductLocal,
+      deleteProductLocal,
+      upsertUserCache,
+      deleteUserCache,
+      updateSettings,
+      showToast,
+    ]
+  );
+
   return (
-    <AppContext.Provider
-      value={{
-        user,
-        isAdmin: user?.role === 'admin',
-        isBooting,
-        settings,
-        health,
-        products,
-        orders,
-        drafts,
-        users,
-        loadingOrders,
-        hasLoadedOrders,
-        ordersError,
-        loadingProducts,
-        hasLoadedProducts,
-        productsError,
-        steadfastBalance,
-        loadingBalance,
-        apiBaseUrl,
-        isSyncing,
-        pendingSyncCount,
-        lastSyncedAt,
-        login,
-        logout,
-        saveApiUrl,
-        syncNow,
-        refreshAll,
-        refreshOrders,
-        refreshProducts,
-        refreshUsers,
-        refreshSettings,
-        refreshHealth,
-        refreshBalance,
-        createDraftsLocal,
-        updateDraftLocal,
-        deleteDraftLocal,
-        verifyDraftToOrder,
-        verifyAllDrafts,
-        createOrdersLocal,
-        updateOrderLocal,
-        deleteOrderLocal,
-        upsertOrdersCache,
-        createProductLocal,
-        updateProductLocal,
-        deleteProductLocal,
-        upsertUserCache,
-        deleteUserCache,
-        updateSettings,
-        showToast,
-      }}
-    >
+    <AppContext.Provider value={contextValue}>
       {children}
-      {toast ? (
-        <View
-          pointerEvents="none"
-          style={[styles.toastWrap, { bottom: Math.max(insets.bottom, 16) + 74 }]}
-        >
-          <Animated.View
-            key={toast.id}
-            entering={TOAST_ENTER}
-            exiting={TOAST_EXIT}
-            style={[
-              styles.toastPill,
-              toast.type === 'error' && styles.toastError,
-              toast.type === 'success' && styles.toastSuccess,
-            ]}
-          >
-            <MaterialIcons
-              name={
-                toast.type === 'success'
-                  ? 'check-circle'
-                  : toast.type === 'error'
-                  ? 'error-outline'
-                  : 'info-outline'
-              }
-              size={18}
-              color="#FFFFFF"
-            />
-            <Text style={styles.toastText} selectable>
-              {toast.message}
-            </Text>
-          </Animated.View>
-        </View>
-      ) : null}
+      <ToastOverlay register={registerToastHandler} />
     </AppContext.Provider>
   );
 }

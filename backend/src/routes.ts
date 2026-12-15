@@ -417,6 +417,17 @@ async function handleOrders(req: IncomingMessage, res: ServerResponse, url: URL)
         ? normalizeBdPhone(String(item.alternative_phone))
         : '';
 
+      const defaultWeight =
+        Number.isFinite(Number(settings.defaultOrderWeight)) &&
+        Number(settings.defaultOrderWeight) > 0
+          ? Number(settings.defaultOrderWeight)
+          : 0.5;
+      const rawWeight = item?.weight !== undefined ? Number(item.weight) : defaultWeight;
+      const resolvedWeight =
+        Number.isFinite(rawWeight) && rawWeight > 0
+          ? Math.round(rawWeight * 1000) / 1000
+          : defaultWeight;
+
       toCreate.push({
         _id: id,
         invoice,
@@ -428,6 +439,7 @@ async function handleOrders(req: IncomingMessage, res: ServerResponse, url: URL)
           : undefined,
         recipient_address: recipient_address.slice(0, 490),
         cod_amount,
+        weight: resolvedWeight,
         delivery_type: item?.delivery_type === 1 ? 1 : 0,
         exchange: Boolean(item?.exchange),
         products: sanitizeProducts(item?.products),
@@ -527,6 +539,13 @@ async function handleOrders(req: IncomingMessage, res: ServerResponse, url: URL)
         return sendError(req, res, 'COD amount must be between 0 and 1,000,000 BDT.', 400);
       }
       patch.cod_amount = cod;
+    }
+    if (body.weight !== undefined) {
+      const weight = Number(body.weight);
+      if (Number.isNaN(weight) || weight <= 0 || weight > 1000) {
+        return sendError(req, res, 'Weight must be between 0.01 and 1000 kg.', 400);
+      }
+      patch.weight = Math.round(weight * 1000) / 1000;
     }
     if (typeof body.invoice === 'string' && body.invoice.trim()) {
       const cleaned = body.invoice.trim().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -717,6 +736,12 @@ async function handleSettings(req: IncomingMessage, res: ServerResponse) {
     if (typeof body.autoCalculateCodFromProducts === 'boolean') {
       patch.autoCalculateCodFromProducts = body.autoCalculateCodFromProducts;
     }
+    if (body.defaultOrderWeight !== undefined) {
+      const weight = Number(body.defaultOrderWeight);
+      if (!Number.isNaN(weight) && weight > 0 && weight <= 1000) {
+        patch.defaultOrderWeight = Math.round(weight * 1000) / 1000;
+      }
+    }
 
     if (isAdmin) {
       if (body.defaultDeliveryCharge !== undefined) {
@@ -893,7 +918,13 @@ async function handleSteadFast(req: IncomingMessage, res: ServerResponse) {
       const validationErr = validateOrderForSteadFast(order);
       if (validationErr) return sendError(req, res, validationErr, 400);
 
-      const payload = orderToSteadFastPayload(order);
+      const sfSettings = await dbStore.getSettings();
+      const defaultWeight =
+        Number.isFinite(Number(sfSettings.defaultOrderWeight)) &&
+        Number(sfSettings.defaultOrderWeight) > 0
+          ? Number(sfSettings.defaultOrderWeight)
+          : 0.5;
+      const payload = orderToSteadFastPayload(order, defaultWeight);
       const result = await steadfastApi.createOrder(creds, payload);
       const consignment = result.consignment;
       if (!consignment) {
@@ -908,6 +939,7 @@ async function handleSteadFast(req: IncomingMessage, res: ServerResponse) {
       const now = new Date().toISOString();
       const updated = await dbStore.updateOrder(order._id, {
         status: 'placed',
+        weight: payload.weight,
         consignment_id: consignment.consignment_id,
         tracking_code: consignment.tracking_code,
         tracking_link: consignment.tracking_link || null,
@@ -975,7 +1007,13 @@ async function handleSteadFast(req: IncomingMessage, res: ServerResponse) {
         );
       }
 
-      const payloads = validOrders.map(orderToSteadFastPayload);
+      const sfSettings = await dbStore.getSettings();
+      const defaultWeight =
+        Number.isFinite(Number(sfSettings.defaultOrderWeight)) &&
+        Number(sfSettings.defaultOrderWeight) > 0
+          ? Number(sfSettings.defaultOrderWeight)
+          : 0.5;
+      const payloads = validOrders.map((o) => orderToSteadFastPayload(o, defaultWeight));
       const result = await steadfastApi.bulkCreateOrdersExtended(creds, payloads);
       const rows = Array.isArray(result.data) ? result.data : [];
 
@@ -1010,6 +1048,7 @@ async function handleSteadFast(req: IncomingMessage, res: ServerResponse) {
         if (cleanStatus === 'success' && row.consignment_id && matched) {
           const upd = await dbStore.updateOrder(matched._id, {
             status: 'placed',
+            weight: Number(matched.weight ?? defaultWeight),
             consignment_id: Number(row.consignment_id),
             tracking_code: cleanTracking,
             tracking_link: row.tracking_link || null,

@@ -18,9 +18,19 @@ import {
   User,
   UserRole,
 } from '@/types/models';
+import { testModeApi } from './test-mode-service';
 
 let authToken: string | null = null;
 let customApiUrl: string | null = null;
+let apiTestMode = false;
+
+export function setApiTestMode(enabled: boolean) {
+  apiTestMode = enabled;
+}
+
+export function isApiTestMode(): boolean {
+  return apiTestMode;
+}
 
 export class ApiError extends Error {
   status: number;
@@ -184,6 +194,7 @@ export interface CreateOrderInput {
   recipient_email?: string;
   recipient_address: string;
   cod_amount: number;
+  weight?: number;
   delivery_type?: 0 | 1;
   exchange?: boolean;
   products?: OrderProductItem[];
@@ -203,6 +214,7 @@ export interface UpdateOrderInput {
   recipient_email?: string;
   recipient_address?: string;
   cod_amount?: number;
+  weight?: number;
   delivery_type?: 0 | 1;
   exchange?: boolean;
   products?: OrderProductItem[];
@@ -233,6 +245,7 @@ export interface UpdateProductInput {
 export const api = {
   // Health
   async getHealth(): Promise<DatabaseHealth> {
+    if (apiTestMode) return testModeApi.getHealth();
     const res = await apiRequest<{ data: DatabaseHealth }>('/api/health', {
       timeoutMs: 8000,
     });
@@ -253,16 +266,22 @@ export const api = {
     settings: AppSettings;
     health: DatabaseHealth;
   }> {
+    if (apiTestMode) {
+      const snap = await testModeApi.syncAll();
+      return { user: snap.user, settings: snap.settings, health: snap.health };
+    }
     return apiRequest('/api/auth', { timeoutMs: 8000 });
   },
 
   // Single-request full workspace sync
   async syncAll(): Promise<SyncPayloadResponse> {
+    if (apiTestMode) return testModeApi.syncAll();
     return apiRequest<SyncPayloadResponse>('/api/sync', { timeoutMs: 15_000 });
   },
 
   // Users (Admin)
   async listUsers(): Promise<User[]> {
+    if (apiTestMode) return testModeApi.listUsers();
     const res = await apiRequest<{ data: User[] }>('/api/users');
     return res.data;
   },
@@ -274,6 +293,7 @@ export const api = {
     password: string;
     role: UserRole;
   }): Promise<User> {
+    if (apiTestMode) return testModeApi.createUser(payload);
     const res = await apiRequest<{ data: User }>('/api/users', {
       method: 'POST',
       body: payload,
@@ -289,6 +309,7 @@ export const api = {
     active?: boolean;
     password?: string;
   }): Promise<User> {
+    if (apiTestMode) return testModeApi.updateUser(payload);
     const res = await apiRequest<{ data: User }>('/api/users', {
       method: 'PATCH',
       body: payload,
@@ -297,6 +318,7 @@ export const api = {
   },
 
   async deleteUser(id: string): Promise<void> {
+    if (apiTestMode) return testModeApi.deleteUser(id);
     await apiRequest(`/api/users?id=${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
@@ -304,11 +326,13 @@ export const api = {
 
   // Products
   async listProducts(): Promise<Product[]> {
+    if (apiTestMode) return testModeApi.listProducts();
     const res = await apiRequest<{ data: Product[] }>('/api/products');
     return res.data;
   },
 
   async createProduct(payload: CreateProductInput): Promise<Product> {
+    if (apiTestMode) return testModeApi.createProduct(payload);
     const res = await apiRequest<{ data: Product }>('/api/products', {
       method: 'POST',
       body: payload,
@@ -317,6 +341,7 @@ export const api = {
   },
 
   async updateProduct(payload: UpdateProductInput): Promise<Product> {
+    if (apiTestMode) return testModeApi.updateProduct(payload);
     const res = await apiRequest<{ data: Product }>('/api/products', {
       method: 'PATCH',
       body: payload,
@@ -325,6 +350,7 @@ export const api = {
   },
 
   async deleteProduct(id: string): Promise<void> {
+    if (apiTestMode) return testModeApi.deleteProduct(id);
     await apiRequest(`/api/products?id=${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
@@ -336,6 +362,7 @@ export const api = {
     search?: string;
     mine?: boolean;
   }): Promise<Order[]> {
+    if (apiTestMode) return testModeApi.listOrders(params);
     const q = new URLSearchParams();
     if (params?.status) q.set('status', params.status);
     if (params?.search) q.set('search', params.search);
@@ -346,6 +373,7 @@ export const api = {
   },
 
   async getOrder(id: string): Promise<Order> {
+    if (apiTestMode) return testModeApi.getOrder(id);
     const res = await apiRequest<{ data: Order }>(
       `/api/orders?id=${encodeURIComponent(id)}`
     );
@@ -353,6 +381,7 @@ export const api = {
   },
 
   async createOrders(orders: CreateOrderInput[]): Promise<{ data: Order[]; count: number }> {
+    if (apiTestMode) return testModeApi.createOrders(orders);
     return apiRequest('/api/orders', {
       method: 'POST',
       body: { orders },
@@ -360,6 +389,7 @@ export const api = {
   },
 
   async updateOrder(payload: UpdateOrderInput): Promise<Order> {
+    if (apiTestMode) return testModeApi.updateOrder(payload);
     const res = await apiRequest<{ data: Order }>('/api/orders', {
       method: 'PATCH',
       body: payload,
@@ -368,6 +398,7 @@ export const api = {
   },
 
   async deleteOrder(id: string): Promise<void> {
+    if (apiTestMode) return testModeApi.deleteOrder(id);
     await apiRequest(`/api/orders?id=${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
@@ -375,11 +406,13 @@ export const api = {
 
   // Settings
   async getSettings(): Promise<AppSettings> {
+    if (apiTestMode) return testModeApi.getSettings();
     const res = await apiRequest<{ data: AppSettings }>('/api/settings');
     return res.data;
   },
 
   async updateSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
+    if (apiTestMode) return testModeApi.updateSettings(patch);
     const res = await apiRequest<{ data: AppSettings }>('/api/settings', {
       method: 'PATCH',
       body: patch,
@@ -389,6 +422,7 @@ export const api = {
 
   // SteadFast Courier Limited API V1
   async steadfastPing(): Promise<SteadFastPingResponse> {
+    if (apiTestMode) return testModeApi.steadfastPing();
     const res = await apiRequest<{ data: SteadFastPingResponse }>('/api/steadfast', {
       method: 'POST',
       body: { action: 'ping' },
@@ -401,6 +435,7 @@ export const api = {
     message: string;
     data: Order;
   }> {
+    if (apiTestMode) return testModeApi.steadfastPlaceOrder(orderId);
     return apiRequest('/api/steadfast', {
       method: 'POST',
       body: { action: 'place_order', orderId },
@@ -422,6 +457,7 @@ export const api = {
       error?: string;
     }[];
   }> {
+    if (apiTestMode) return testModeApi.steadfastBulkPlace(orderIds);
     return apiRequest('/api/steadfast', {
       method: 'POST',
       body: { action: 'bulk_place', orderIds },
@@ -437,6 +473,7 @@ export const api = {
     delivery_status: SteadFastDeliveryStatus;
     order: Order | null;
   }> {
+    if (apiTestMode) return testModeApi.steadfastCheckStatus(params);
     return apiRequest('/api/steadfast', {
       method: 'POST',
       body: { action: 'check_status', ...params },
@@ -445,6 +482,7 @@ export const api = {
   },
 
   async steadfastGetTrackings(invoice: string): Promise<SteadFastTrackingEvent[]> {
+    if (apiTestMode) return testModeApi.steadfastGetTrackings(invoice);
     const res = await apiRequest<{ tracking: SteadFastTrackingEvent[] }>('/api/steadfast', {
       method: 'POST',
       body: { action: 'trackings_by_invoice', invoice },
@@ -458,6 +496,7 @@ export const api = {
     updatedOrders?: Order[];
     message: string;
   }> {
+    if (apiTestMode) return testModeApi.steadfastSyncAllStatuses();
     return apiRequest('/api/steadfast', {
       method: 'POST',
       body: { action: 'sync_all_statuses' },
@@ -466,6 +505,7 @@ export const api = {
   },
 
   async steadfastGetParcelStates(): Promise<SteadFastParcelStates> {
+    if (apiTestMode) return testModeApi.steadfastGetParcelStates();
     const res = await apiRequest<{ states: SteadFastParcelStates }>('/api/steadfast', {
       method: 'POST',
       body: { action: 'parcel_states' },
@@ -475,6 +515,7 @@ export const api = {
   },
 
   async steadfastGetStats(opts?: { from?: string; to?: string }): Promise<SteadFastStats> {
+    if (apiTestMode) return testModeApi.steadfastGetStats();
     const res = await apiRequest<{ data: SteadFastStats }>('/api/steadfast', {
       method: 'POST',
       body: { action: 'stats', ...opts },
@@ -489,6 +530,7 @@ export const api = {
     tracking_code?: string;
     reason?: string;
   }): Promise<SteadFastReturnRequest> {
+    if (apiTestMode) return testModeApi.steadfastCreateReturnRequest(params);
     const res = await apiRequest<{ data: SteadFastReturnRequest }>('/api/steadfast', {
       method: 'POST',
       body: { action: 'create_return_request', ...params },
@@ -498,6 +540,7 @@ export const api = {
   },
 
   async steadfastGetReturnRequests(page = 1): Promise<any> {
+    if (apiTestMode) return testModeApi.steadfastGetReturnRequests();
     const res = await apiRequest<{ data: any }>('/api/steadfast', {
       method: 'POST',
       body: { action: 'get_return_requests', page },
@@ -507,6 +550,7 @@ export const api = {
   },
 
   async steadfastGetBalance(): Promise<{ current_balance: number }> {
+    if (apiTestMode) return testModeApi.steadfastGetBalance();
     return apiRequest('/api/steadfast', {
       method: 'POST',
       body: { action: 'get_balance' },
@@ -515,6 +559,7 @@ export const api = {
   },
 
   async steadfastGetPayments(page = 1, sort: 'asc' | 'desc' = 'desc'): Promise<SteadFastPayment[]> {
+    if (apiTestMode) return testModeApi.steadfastGetPayments();
     const res = await apiRequest<{ payments: SteadFastPayment[] }>('/api/steadfast', {
       method: 'POST',
       body: { action: 'get_payments', page, sort },
@@ -524,6 +569,7 @@ export const api = {
   },
 
   async steadfastFraudCheck(phone: string): Promise<FraudCheckResult> {
+    if (apiTestMode) return testModeApi.steadfastFraudCheck(phone);
     const res = await apiRequest<{ data: FraudCheckResult }>('/api/steadfast', {
       method: 'POST',
       body: { action: 'fraud_check', phone },

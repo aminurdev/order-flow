@@ -72,6 +72,7 @@ export interface Order {
   recipient_email?: string;
   recipient_address: string;
   cod_amount: number;
+  weight?: number;
   delivery_type?: 0 | 1;
   exchange?: boolean;
   products: OrderProductItem[];
@@ -119,6 +120,7 @@ export interface AppSettings {
   requiredOrderFields?: RequiredOrderFieldKey[];
   autoCalculateCodFromProducts: boolean;
   defaultDeliveryCharge: number;
+  defaultOrderWeight: number;
   invoicePrefix: string;
   steadfastBaseUrl: string;
   steadfastApiKey?: string;

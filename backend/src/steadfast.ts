@@ -24,6 +24,7 @@ export interface SteadFastOrderPayload {
   recipient_phone: string;
   recipient_address: string;
   cod_amount: number;
+  weight?: number;
   note?: string;
   alternative_phone?: string;
   recipient_email?: string;
@@ -209,13 +210,20 @@ export function validateOrderForSteadFast(order: Order): string | null {
   return null;
 }
 
-export function orderToSteadFastPayload(order: Order): SteadFastOrderPayload {
+export function orderToSteadFastPayload(
+  order: Order,
+  defaultWeight = 0.5
+): SteadFastOrderPayload {
+  const rawWeight = Number(order.weight ?? defaultWeight ?? 0.5);
+  const resolvedWeight =
+    Number.isFinite(rawWeight) && rawWeight > 0 ? Math.round(rawWeight * 1000) / 1000 : 0.5;
   const payload: SteadFastOrderPayload = {
     invoice: order.invoice.trim().slice(0, 100),
     recipient_name: order.recipient_name.trim().slice(0, 100),
     recipient_phone: normalizeBdPhone(order.recipient_phone),
     recipient_address: order.recipient_address.trim().slice(0, 490),
     cod_amount: Number(order.cod_amount),
+    weight: resolvedWeight,
   };
 
   if (order.note?.trim()) {

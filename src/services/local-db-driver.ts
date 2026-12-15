@@ -1,15 +1,31 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppSettings, DatabaseHealth, Order, Product, User } from '@/types/models';
-import { LocalCacheSnapshot, LocalDbDriver, SyncQueueItem } from './local-db-types';
+import { DbMode, LocalCacheSnapshot, LocalDbDriver, SyncQueueItem } from './local-db-types';
 
-const KEYS = {
-  meta: 'orderflow_cache_meta_v2',
-  orders: 'orderflow_cache_orders_v2',
-  drafts: 'orderflow_cache_drafts_v2',
-  products: 'orderflow_cache_products_v2',
-  users: 'orderflow_cache_users_v2',
-  queue: 'orderflow_cache_queue_v2',
+const KEYS_BY_MODE = {
+  live: {
+    meta: 'orderflow_cache_meta_v2',
+    orders: 'orderflow_cache_orders_v2',
+    drafts: 'orderflow_cache_drafts_v2',
+    products: 'orderflow_cache_products_v2',
+    users: 'orderflow_cache_users_v2',
+    queue: 'orderflow_cache_queue_v2',
+  },
+  test: {
+    meta: 'orderflow_test_meta_v1',
+    orders: 'orderflow_test_orders_v1',
+    drafts: 'orderflow_test_drafts_v1',
+    products: 'orderflow_test_products_v1',
+    users: 'orderflow_test_users_v1',
+    queue: 'orderflow_test_queue_v1',
+  },
 } as const;
+
+let currentMode: DbMode = 'live';
+
+function getKeys() {
+  return KEYS_BY_MODE[currentMode];
+}
 
 interface StoredMeta {
   user: User | null;
@@ -41,7 +57,20 @@ async function writeJson(key: string, value: unknown): Promise<void> {
  * Native iOS & Android automatically resolve `local-db-driver.native.ts` (expo-sqlite).
  */
 export const localDbDriver: LocalDbDriver = {
+  setMode(mode: DbMode): void {
+    currentMode = mode;
+  },
+
+  getMode(): DbMode {
+    return currentMode;
+  },
+
+  getDbName(): string {
+    return currentMode === 'test' ? 'orderflow_test_v1.db (web)' : 'orderflow_cache_v1.db (web)';
+  },
+
   async hydrateSnapshot(): Promise<LocalCacheSnapshot> {
+    const KEYS = getKeys();
     const entries = await AsyncStorage.multiGet([
       KEYS.meta,
       KEYS.orders,
@@ -77,6 +106,7 @@ export const localDbDriver: LocalDbDriver = {
   },
 
   async saveSessionMeta(patch): Promise<void> {
+    const KEYS = getKeys();
     const raw = await AsyncStorage.getItem(KEYS.meta);
     const current = safeParse<StoredMeta>(raw, {
       user: null,
@@ -95,11 +125,13 @@ export const localDbDriver: LocalDbDriver = {
   },
 
   async replaceOrders(orders: Order[]): Promise<void> {
+    const KEYS = getKeys();
     await writeJson(KEYS.orders, orders);
   },
 
   async upsertOrders(incoming: Order[]): Promise<void> {
     if (incoming.length === 0) return;
+    const KEYS = getKeys();
     const current = await readList<Order>(KEYS.orders);
     const byId = new Map(current.map((o) => [o._id, o]));
     for (const o of incoming) {
@@ -112,6 +144,7 @@ export const localDbDriver: LocalDbDriver = {
   },
 
   async deleteOrder(id: string): Promise<void> {
+    const KEYS = getKeys();
     const current = await readList<Order>(KEYS.orders);
     await writeJson(
       KEYS.orders,
@@ -120,12 +153,14 @@ export const localDbDriver: LocalDbDriver = {
   },
 
   async getOrderById(id: string): Promise<Order | null> {
+    const KEYS = getKeys();
     const current = await readList<Order>(KEYS.orders);
     return current.find((o) => o._id === id) || null;
   },
 
   async upsertDrafts(incoming: Order[]): Promise<void> {
     if (incoming.length === 0) return;
+    const KEYS = getKeys();
     const current = await readList<Order>(KEYS.drafts);
     const byId = new Map(current.map((d) => [d._id, d]));
     for (const d of incoming) {
@@ -138,6 +173,7 @@ export const localDbDriver: LocalDbDriver = {
   },
 
   async deleteDraft(id: string): Promise<void> {
+    const KEYS = getKeys();
     const current = await readList<Order>(KEYS.drafts);
     await writeJson(
       KEYS.drafts,
@@ -146,19 +182,23 @@ export const localDbDriver: LocalDbDriver = {
   },
 
   async getDraftById(id: string): Promise<Order | null> {
+    const KEYS = getKeys();
     const current = await readList<Order>(KEYS.drafts);
     return current.find((d) => d._id === id) || null;
   },
 
   async clearDrafts(): Promise<void> {
+    const KEYS = getKeys();
     await AsyncStorage.removeItem(KEYS.drafts);
   },
 
   async replaceProducts(products: Product[]): Promise<void> {
+    const KEYS = getKeys();
     await writeJson(KEYS.products, products);
   },
 
   async upsertProduct(product: Product): Promise<void> {
+    const KEYS = getKeys();
     const current = await readList<Product>(KEYS.products);
     const filtered = current.filter((p) => p._id !== product._id);
     const merged = [product, ...filtered].sort((a, b) =>
@@ -168,6 +208,7 @@ export const localDbDriver: LocalDbDriver = {
   },
 
   async deleteProduct(id: string): Promise<void> {
+    const KEYS = getKeys();
     const current = await readList<Product>(KEYS.products);
     await writeJson(
       KEYS.products,
@@ -176,10 +217,12 @@ export const localDbDriver: LocalDbDriver = {
   },
 
   async replaceUsers(users: User[]): Promise<void> {
+    const KEYS = getKeys();
     await writeJson(KEYS.users, users);
   },
 
   async upsertUser(user: User): Promise<void> {
+    const KEYS = getKeys();
     const current = await readList<User>(KEYS.users);
     const filtered = current.filter((u) => u._id !== user._id);
     const merged = [user, ...filtered].sort((a, b) =>
@@ -189,6 +232,7 @@ export const localDbDriver: LocalDbDriver = {
   },
 
   async deleteUser(id: string): Promise<void> {
+    const KEYS = getKeys();
     const current = await readList<User>(KEYS.users);
     await writeJson(
       KEYS.users,
@@ -197,16 +241,19 @@ export const localDbDriver: LocalDbDriver = {
   },
 
   async getSyncQueue(): Promise<SyncQueueItem[]> {
+    const KEYS = getKeys();
     return readList<SyncQueueItem>(KEYS.queue);
   },
 
   async enqueueSync(item: SyncQueueItem): Promise<void> {
+    const KEYS = getKeys();
     const queue = await readList<SyncQueueItem>(KEYS.queue);
     queue.push(item);
     await writeJson(KEYS.queue, queue);
   },
 
   async removeSyncItem(id: string): Promise<void> {
+    const KEYS = getKeys();
     const queue = await readList<SyncQueueItem>(KEYS.queue);
     await writeJson(
       KEYS.queue,
@@ -215,12 +262,14 @@ export const localDbDriver: LocalDbDriver = {
   },
 
   async updateSyncItemError(id: string, retries: number, lastError: string): Promise<void> {
+    const KEYS = getKeys();
     const queue = await readList<SyncQueueItem>(KEYS.queue);
     const next = queue.map((q) => (q.id === id ? { ...q, retries, lastError } : q));
     await writeJson(KEYS.queue, next);
   },
 
   async clearAll(): Promise<void> {
+    const KEYS = getKeys();
     await AsyncStorage.multiRemove([
       KEYS.meta,
       KEYS.orders,

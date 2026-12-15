@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { triggerHaptic } from '@/components/steadfast-ui';
 import { CSS_EASE_OUT, SteadfastTheme } from '@/constants/steadfast-theme';
+import { useApp } from '@/context/AppContext';
 
 type SteadfastTabBarProps = Parameters<
   NonNullable<ComponentProps<typeof Tabs>['tabBar']>
@@ -119,6 +120,7 @@ function SteadfastTabBar({
   navigateToTab,
   insets,
 }: SteadfastTabBarProps) {
+  const { isTestMode } = useApp();
   const activeRoute = state.routes[state.index]?.name;
 
   const navigateTab = (routeName: string) => {
@@ -135,42 +137,58 @@ function SteadfastTabBar({
   };
 
   return (
-    <View
-      style={[
-        styles.barWrap,
-        { paddingBottom: Math.max(insets.bottom, 6) },
-      ]}
-    >
-      <TabButton
-        icon="home-filled"
-        label="Orders"
-        active={activeRoute === 'index'}
-        onPress={() => navigateTab('index')}
-      />
-      <TabButton
-        icon="inventory-2"
-        label="Products"
-        active={activeRoute === 'products'}
-        onPress={() => navigateTab('products')}
-      />
+    <View>
+      {isTestMode ? (
+        <Pressable
+          onPress={() => navigateTab('settings')}
+          style={styles.testBanner}
+          accessibilityRole="button"
+          accessibilityLabel="Test mode active, open settings"
+        >
+          <MaterialIcons name="science" size={13} color={SteadfastTheme.purple} />
+          <Text style={styles.testBannerText} numberOfLines={1}>
+            TEST MODE · Local SQLite · No Restrictions
+          </Text>
+          <Text style={styles.testBannerAction}>Manage</Text>
+        </Pressable>
+      ) : null}
+      <View
+        style={[
+          styles.barWrap,
+          { paddingBottom: Math.max(insets.bottom, 6) },
+        ]}
+      >
+        <TabButton
+          icon="home-filled"
+          label="Orders"
+          active={activeRoute === 'index'}
+          onPress={() => navigateTab('index')}
+        />
+        <TabButton
+          icon="inventory-2"
+          label="Products"
+          active={activeRoute === 'products'}
+          onPress={() => navigateTab('products')}
+        />
 
-      <CenterFabButton
-        active={activeRoute === 'create'}
-        onPress={() => navigateTab('create')}
-      />
+        <CenterFabButton
+          active={activeRoute === 'create'}
+          onPress={() => navigateTab('create')}
+        />
 
-      <TabButton
-        icon="local-shipping"
-        label="Courier"
-        active={activeRoute === 'courier'}
-        onPress={() => navigateTab('courier')}
-      />
-      <TabButton
-        icon="person"
-        label="Profile"
-        active={activeRoute === 'settings'}
-        onPress={() => navigateTab('settings')}
-      />
+        <TabButton
+          icon="local-shipping"
+          label="Courier"
+          active={activeRoute === 'courier'}
+          onPress={() => navigateTab('courier')}
+        />
+        <TabButton
+          icon="person"
+          label="Profile"
+          active={activeRoute === 'settings'}
+          onPress={() => navigateTab('settings')}
+        />
+      </View>
     </View>
   );
 }
@@ -194,6 +212,29 @@ export default function TabsLayout() {
 }
 
 const styles = StyleSheet.create({
+  testBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: SteadfastTheme.purpleContainer,
+    borderTopWidth: 1,
+    borderTopColor: SteadfastTheme.purpleBorder,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  testBannerText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: SteadfastTheme.purple,
+    letterSpacing: 0.2,
+  },
+  testBannerAction: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: SteadfastTheme.purple,
+    textDecorationLine: 'underline',
+  },
   barWrap: {
     flexDirection: 'row',
     alignItems: 'flex-end',

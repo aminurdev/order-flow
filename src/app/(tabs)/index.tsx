@@ -43,10 +43,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 type SortMode = 'newest' | 'cod_desc';
 type OrderTab = 'pending' | 'submitted';
 
+const BULK_BAR_ENTER = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
+
 interface OrderCardProps {
   item: Order;
   currentUserId?: string;
   isAdmin: boolean;
+  isTestMode: boolean;
+  defaultWeight: number;
   nowTick: number;
   bulkMode: boolean;
   canBulkSelect: boolean;
@@ -65,6 +69,8 @@ const OrderCard = memo(function OrderCard({
   item,
   currentUserId,
   isAdmin,
+  isTestMode,
+  defaultWeight,
   nowTick,
   bulkMode,
   canBulkSelect,
@@ -80,8 +86,9 @@ const OrderCard = memo(function OrderCard({
 }: OrderCardProps) {
   const isPlaced = item.status === 'placed';
   const isOwner = Boolean(currentUserId && item.createdBy === currentUserId);
-  const canEditOrder = isAdmin || (!isPlaced && isOwner);
-  const canDeleteOrder = !isPlaced && (isAdmin || isOwner);
+  const canEditOrder = isTestMode || isAdmin || (!isPlaced && isOwner);
+  const canDeleteOrder = isTestMode || (!isPlaced && (isAdmin || isOwner));
+  const weightVal = item.weight ?? defaultWeight;
 
   const meta = isPlaced
     ? getDeliveryStatusMeta(item.delivery_status || 'in_review')
@@ -151,7 +158,7 @@ const OrderCard = memo(function OrderCard({
             <MaterialIcons name="person-outline" size={12} color={SteadfastTheme.muted} />
             <Text style={styles.codeText} numberOfLines={1}>
               {addedByLabel}
-              {addedAgo ? ` · ${addedAgo}` : ''}
+              {addedAgo ? ` · ${addedAgo}` : ''} · {weightVal} kg
             </Text>
           </View>
         </View>
@@ -294,6 +301,22 @@ const OrderCard = memo(function OrderCard({
             </>
           ) : isPlaced ? (
             <>
+              {isTestMode ? (
+                <Pressable
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    onQuickDelete(item);
+                  }}
+                  style={({ pressed }) => [
+                    styles.footerDangerIconBtn,
+                    pressed && { opacity: 0.78 },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete order"
+                >
+                  <MaterialIcons name="delete-outline" size={17} color={SteadfastTheme.error} />
+                </Pressable>
+              ) : null}
               <Pressable
                 onPress={(e) => {
                   e.stopPropagation();
@@ -429,6 +452,8 @@ export default function OrdersScreen() {
   const {
     user,
     isAdmin,
+    isTestMode,
+    settings,
     orders,
     loadingOrders,
     hasLoadedOrders,
@@ -469,6 +494,7 @@ export default function OrdersScreen() {
       message: string;
       details: {
         invoice: string;
+        productSummary?: string;
         status: 'success' | 'error';
         consignment_id?: number | null;
         tracking_code?: string | null;
@@ -619,17 +645,17 @@ export default function OrdersScreen() {
 
   const handleQuickDelete = useCallback(
     (order: Order) => {
-      if (order.status === 'placed') return;
-      if (!isAdmin && (!user?._id || order.createdBy !== user._id)) return;
+      if (!isTestMode && order.status === 'placed') return;
+      if (!isTestMode && !isAdmin && (!user?._id || order.createdBy !== user._id)) return;
       setConfirmQuickDeleteOrder(order);
     },
-    [isAdmin, user?._id]
+    [isTestMode, isAdmin, user?._id]
   );
 
   const executeQuickDelete = useCallback(async () => {
     if (!confirmQuickDeleteOrder) return;
     const order = confirmQuickDeleteOrder;
-    if (order.status === 'placed') return;
+    if (!isTestMode && order.status === 'placed') return;
     setBusyOrderId(order._id);
     try {
       await deleteOrderLocal(order._id);
@@ -641,7 +667,7 @@ export default function OrdersScreen() {
     } finally {
       setBusyOrderId(null);
     }
-  }, [confirmQuickDeleteOrder, deleteOrderLocal, showToast]);
+  }, [isTestMode, confirmQuickDeleteOrder, deleteOrderLocal, showToast]);
 
   const handleQuickSync = useCallback(
     async (order: Order) => {
@@ -713,9 +739,24 @@ export default function OrdersScreen() {
       } else {
         void syncNow({ silent: true });
       }
+      const orderByInvoice = new Map(orders.map((o) => [o.invoice, o]));
+      const enrichedDetails = res.details.map((row) => {
+        const matched = orderByInvoice.get(row.invoice);
+        const productSummary = matched
+          ? [
+              ...matched.products.map((p) =>
+                p.quantity > 1 ? `${p.name} ×${p.quantity}` : p.name
+              ),
+              matched.manualProductText?.trim(),
+            ]
+              .filter(Boolean)
+              .join(', ')
+          : '';
+        return { ...row, productSummary };
+      });
       setConfirmBulkPlaceOpen(false);
       triggerHaptic('success');
-      setBulkResults({ message: res.message, details: res.details });
+      setBulkResults({ message: res.message, details: enrichedDetails });
       setSelectedIds([]);
       setBulkMode(false);
     } catch (err: any) {
@@ -1085,7 +1126,7 @@ export default function OrdersScreen() {
       {/* Bulk Selection Control Strip */}
       {bulkMode ? (
         <Animated.View
-          entering={FadeIn.duration(180).reduceMotion(ReduceMotion.System)}
+          entering={BULK_BAR_ENTER}
           style={styles.bulkBar}
         >
           <Pressable onPress={selectAllVisible} style={styles.selectAllBtn}>
@@ -1167,9 +1208,9 @@ export default function OrdersScreen() {
           <View style={{ flex: 1 }}>
             <View style={styles.businessTopLine}>
               <Text style={styles.businessMicro}>ORDERFLOW</Text>
-              <View style={styles.roleBadge}>
+              <View style={[styles.roleBadge, isTestMode && { backgroundColor: SteadfastTheme.purple }]}>
                 <Text style={styles.roleBadgeText}>
-                  {isAdmin ? '★ ADMIN' : 'STAFF'}
+                  {isTestMode ? '★ TEST' : isAdmin ? '★ ADMIN' : 'STAFF'}
                 </Text>
               </View>
             </View>
@@ -1216,12 +1257,14 @@ export default function OrdersScreen() {
           <FlatList
             data={filtered}
             keyExtractor={(item) => item._id}
-            ListHeaderComponent={renderHeader}
+            ListHeaderComponent={renderHeader()}
             renderItem={({ item }) => (
               <OrderCard
                 item={item}
                 currentUserId={user?._id}
                 isAdmin={isAdmin}
+                isTestMode={isTestMode}
+                defaultWeight={settings.defaultOrderWeight ?? 0.5}
                 nowTick={nowTick}
                 bulkMode={bulkMode}
                 canBulkSelect={canBulkSelectOrder(item)}
@@ -1296,32 +1339,81 @@ export default function OrdersScreen() {
         onClose={() => setBulkResults(null)}
       >
         <View style={{ gap: 8 }}>
-          {bulkResults?.details.map((row, idx) => (
-            <View key={`${row.invoice}-${idx}`} style={styles.resultRow}>
-              <MaterialIcons
-                name={row.status === 'success' ? 'check-circle' : 'error-outline'}
-                size={20}
-                color={
-                  row.status === 'success'
-                    ? SteadfastTheme.success
-                    : SteadfastTheme.error
-                }
-              />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.resultInvoice}>{row.invoice}</Text>
-                <Text style={styles.resultSub}>
-                  {row.status === 'success'
-                    ? `CN#${row.consignment_id} · ${row.tracking_code || ''}`
-                    : row.error || 'Failed'}
-                </Text>
+          {bulkResults?.details.map((row, idx) => {
+            const cidText = row.consignment_id ? String(row.consignment_id) : '';
+            const prodText = row.productSummary?.trim() || '';
+            const copyLine =
+              cidText && prodText
+                ? `${cidText} - ${prodText}`
+                : cidText || prodText;
+
+            return (
+              <View key={`${row.invoice}-${idx}`} style={styles.resultRow}>
+                <MaterialIcons
+                  name={row.status === 'success' ? 'check-circle' : 'error-outline'}
+                  size={20}
+                  color={
+                    row.status === 'success'
+                      ? SteadfastTheme.success
+                      : SteadfastTheme.error
+                  }
+                />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.resultInvoice} selectable>{row.invoice}</Text>
+                  <Text style={styles.resultSub} selectable>
+                    {row.status === 'success'
+                      ? `CN#${row.consignment_id} · ${row.tracking_code || ''}`
+                      : row.error || 'Failed'}
+                  </Text>
+                  {copyLine ? (
+                    <Pressable
+                      onPress={() => handleCopy(copyLine, 'Consignment & product')}
+                      style={({ pressed }) => [
+                        styles.resultCopyBox,
+                        pressed && { opacity: 0.78 },
+                      ]}
+                    >
+                      <Text style={styles.resultCopyText} selectable>
+                        {copyLine}
+                      </Text>
+                      <MaterialIcons
+                        name="content-copy"
+                        size={14}
+                        color={SteadfastTheme.primaryDark}
+                      />
+                    </Pressable>
+                  ) : null}
+                </View>
               </View>
-            </View>
-          ))}
+            );
+          })}
         </View>
+        {bulkResults?.details.some((d) => d.consignment_id || d.productSummary) ? (
+          <SButton
+            label="Copy All (Consignment ID & Products)"
+            icon="content-copy"
+            variant="mint"
+            compact
+            onPress={() => {
+              const lines = (bulkResults?.details || [])
+                .map((d) => {
+                  const cidText = d.consignment_id ? String(d.consignment_id) : '';
+                  const prodText = d.productSummary?.trim() || '';
+                  return cidText && prodText
+                    ? `${cidText} - ${prodText}`
+                    : cidText || prodText;
+                })
+                .filter(Boolean)
+                .join('\n');
+              if (lines) void handleCopy(lines, 'Consignment IDs & products');
+            }}
+            style={{ marginTop: 14 }}
+          />
+        ) : null}
         <SButton
           label="Done"
           onPress={() => setBulkResults(null)}
-          style={{ marginTop: 18 }}
+          style={{ marginTop: 10 }}
         />
       </SModalSheet>
 
@@ -2029,5 +2121,24 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     color: SteadfastTheme.onSurfaceVariant,
     marginTop: 2,
+  },
+  resultCopyBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 7,
+    backgroundColor: SteadfastTheme.surface,
+    borderWidth: 1,
+    borderColor: SteadfastTheme.primaryBorder,
+    borderRadius: SteadfastTheme.radius.sm,
+    borderCurve: 'continuous',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  resultCopyText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '700',
+    color: SteadfastTheme.primaryDeep,
   },
 });

@@ -1,12 +1,22 @@
 import * as SQLite from 'expo-sqlite';
 import { AppSettings, DatabaseHealth, Order, Product, User } from '@/types/models';
-import { LocalCacheSnapshot, LocalDbDriver, SyncQueueItem } from './local-db-types';
+import { DbMode, LocalCacheSnapshot, LocalDbDriver, SyncQueueItem } from './local-db-types';
 
-let dbInstance: SQLite.SQLiteDatabase | null = null;
+const DB_NAMES: Record<DbMode, string> = {
+  live: 'orderflow_cache_v1.db',
+  test: 'orderflow_test_v1.db',
+};
 
-function getDb(): SQLite.SQLiteDatabase {
-  if (dbInstance) return dbInstance;
-  const db = SQLite.openDatabaseSync('orderflow_cache_v1.db');
+let currentMode: DbMode = 'live';
+const dbInstances: Record<DbMode, SQLite.SQLiteDatabase | null> = {
+  live: null,
+  test: null,
+};
+
+function getDb(mode: DbMode = currentMode): SQLite.SQLiteDatabase {
+  const existing = dbInstances[mode];
+  if (existing) return existing;
+  const db = SQLite.openDatabaseSync(DB_NAMES[mode]);
   db.execSync(`
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
@@ -57,7 +67,7 @@ function getDb(): SQLite.SQLiteDatabase {
       last_error TEXT
     );
   `);
-  dbInstance = db;
+  dbInstances[mode] = db;
   return db;
 }
 
@@ -86,6 +96,18 @@ function setMetaKey(db: SQLite.SQLiteDatabase, key: string, value: unknown): voi
  * Reads entire cached workspace in < 5ms on cold start.
  */
 export const localDbDriver: LocalDbDriver = {
+  setMode(mode: DbMode): void {
+    currentMode = mode;
+  },
+
+  getMode(): DbMode {
+    return currentMode;
+  },
+
+  getDbName(): string {
+    return DB_NAMES[currentMode];
+  },
+
   async hydrateSnapshot(): Promise<LocalCacheSnapshot> {
     const db = getDb();
 

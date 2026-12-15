@@ -65,6 +65,7 @@ export default function SteadFastScreen() {
   const {
     user,
     isAdmin,
+    isTestMode,
     orders,
     loadingOrders,
     settings,
@@ -205,8 +206,12 @@ export default function SteadFastScreen() {
     const cleaned = toEnglishDigits(fraudPhone).replace(/\D/g, '');
     const normalized =
       cleaned.startsWith('880') && cleaned.length === 13 ? cleaned.slice(2) : cleaned;
-    if (!/^01\d{9}$/.test(normalized)) {
+    if (!isTestMode && !/^01\d{9}$/.test(normalized)) {
       showToast('Enter an 11-digit phone starting with 01', 'error');
+      return;
+    }
+    if (!normalized) {
+      showToast('Enter a phone number', 'error');
       return;
     }
     setFraudLoading(true);
@@ -297,10 +302,10 @@ export default function SteadFastScreen() {
 
   const handleSwitchTab = (next: HubTab) => {
     setTab(next);
-    if (next === 'overview' && !parcelStates && settings.hasSteadfastCredentials) {
+    if (next === 'overview' && !parcelStates && (isTestMode || settings.hasSteadfastCredentials)) {
       loadOverview();
     }
-    if (next === 'payouts' && payments.length === 0 && settings.hasSteadfastCredentials) {
+    if (next === 'payouts' && payments.length === 0 && (isTestMode || settings.hasSteadfastCredentials)) {
       loadPayouts();
     }
   };
@@ -312,7 +317,9 @@ export default function SteadFastScreen() {
       <SHeader
         title="Courier"
         subtitle={
-          !isAdmin
+          isTestMode
+            ? 'Test Mode · Simulated SteadFast (Local SQLite)'
+            : !isAdmin
             ? 'Delivery risk check & parcel tracking'
             : settings.hasSteadfastCredentials
             ? 'SteadFast API v1 connected'

@@ -1,8 +1,8 @@
 import { AppSettings, DatabaseHealth, Order, Product, User } from '@/types/models';
 import { localDbDriver } from './local-db-driver';
-import { LocalCacheSnapshot, SyncActionType, SyncQueueItem } from './local-db-types';
+import { DbMode, LocalCacheSnapshot, SyncActionType, SyncQueueItem } from './local-db-types';
 
-export type { LocalCacheSnapshot, SyncActionType, SyncQueueItem };
+export type { DbMode, LocalCacheSnapshot, SyncActionType, SyncQueueItem };
 
 /**
  * Generates a valid MongoDB-compatible 24-character hex ObjectId on the client
@@ -21,6 +21,18 @@ export function generateClientObjectId(): string {
 }
 
 export const localDb = {
+  setMode(mode: DbMode): void {
+    localDbDriver.setMode(mode);
+  },
+
+  getMode(): DbMode {
+    return localDbDriver.getMode();
+  },
+
+  getDbName(): string {
+    return localDbDriver.getDbName();
+  },
+
   hydrateSnapshot(): Promise<LocalCacheSnapshot> {
     return localDbDriver.hydrateSnapshot();
   },

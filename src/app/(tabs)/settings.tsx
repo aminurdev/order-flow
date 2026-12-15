@@ -14,6 +14,7 @@ import {
   SButton,
   SCard,
   SChip,
+  SConfirmModal,
   SHeader,
   SListRow,
   SModalSheet,
@@ -48,6 +49,7 @@ export default function SettingsScreen() {
   const {
     user,
     isAdmin,
+    isTestMode,
     settings,
     health,
     orders,
@@ -59,6 +61,9 @@ export default function SettingsScreen() {
     syncNow,
     updateSettings,
     refreshHealth,
+    enterTestMode,
+    exitTestMode,
+    resetTestData,
     logout,
     showToast,
   } = useApp();
@@ -79,7 +84,13 @@ export default function SettingsScreen() {
   const [autoCalcCod, setAutoCalcCod] = useState<boolean>(
     settings.autoCalculateCodFromProducts
   );
+  const [defaultWeightInput, setDefaultWeightInput] = useState<string>(
+    String(settings.defaultOrderWeight ?? 0.5)
+  );
   const [saving, setSaving] = useState(false);
+  const [togglingTestMode, setTogglingTestMode] = useState(false);
+  const [confirmResetTestOpen, setConfirmResetTestOpen] = useState(false);
+  const [resettingTest, setResettingTest] = useState(false);
 
   // SteadFast API configuration sheet state
   const [apiSheetOpen, setApiSheetOpen] = useState(false);
@@ -110,6 +121,7 @@ export default function SettingsScreen() {
         : DEFAULT_REQUIRED_ORDER_FIELDS
     );
     setAutoCalcCod(settings.autoCalculateCodFromProducts);
+    setDefaultWeightInput(String(settings.defaultOrderWeight ?? 0.5));
     if (isAdmin) {
       setApiKey(settings.steadfastApiKey || '');
       setSecretKey(settings.steadfastSecretKey || '');
@@ -209,7 +221,43 @@ export default function SettingsScreen() {
     });
   };
 
+  const handleToggleTestMode = async (nextValue: boolean) => {
+    if (togglingTestMode) return;
+    setTogglingTestMode(true);
+    try {
+      if (nextValue) {
+        await enterTestMode();
+      } else {
+        await exitTestMode();
+      }
+      triggerHaptic('success');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not switch mode', 'error');
+    } finally {
+      setTogglingTestMode(false);
+    }
+  };
+
+  const handleConfirmResetTest = async () => {
+    setResettingTest(true);
+    try {
+      await resetTestData();
+      setConfirmResetTestOpen(false);
+      triggerHaptic('success');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not reset Test DB', 'error');
+    } finally {
+      setResettingTest(false);
+    }
+  };
+
   const handleSaveFormPrefs = async () => {
+    const parsedWeight = Number(defaultWeightInput.replace(',', '.').trim());
+    if (Number.isNaN(parsedWeight) || parsedWeight <= 0 || parsedWeight > 1000) {
+      showToast('Default weight must be between 0.01 and 1000 kg', 'error');
+      return;
+    }
+
     setSaving(true);
     try {
       await updateSettings({
@@ -218,6 +266,7 @@ export default function SettingsScreen() {
         lineByLineOrder: lineOrder,
         requiredOrderFields: requiredFields,
         autoCalculateCodFromProducts: autoCalcCod,
+        defaultOrderWeight: Math.round(parsedWeight * 1000) / 1000,
       });
       triggerHaptic('success');
       setFormSheetOpen(false);
@@ -244,6 +293,7 @@ export default function SettingsScreen() {
       : settings.productInputMode === 'select'
       ? 'Multi-select only'
       : 'Manual text only';
+  const weightSummary = `${settings.defaultOrderWeight ?? 0.5} kg`;
 
   return (
     <View style={styles.root}>
@@ -262,12 +312,12 @@ export default function SettingsScreen() {
               </Text>
             </View>
             <Text style={styles.profileName}>{user?.name}</Text>
-            <View style={{ marginTop: 6 }}>
+            <View style={{ marginTop: 6, flexDirection: 'row', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
               <SStatusBadge
-                label={isAdmin ? '★ Main Admin' : '★ Staff Member'}
-                color={SteadfastTheme.primaryDark}
-                bg={SteadfastTheme.primaryContainer}
-                border={SteadfastTheme.primaryBorder}
+                label={isTestMode ? '★ Test Admin (Unrestricted)' : isAdmin ? '★ Main Admin' : '★ Staff Member'}
+                color={isTestMode ? SteadfastTheme.purple : SteadfastTheme.primaryDark}
+                bg={isTestMode ? SteadfastTheme.purpleContainer : SteadfastTheme.primaryContainer}
+                border={isTestMode ? SteadfastTheme.purpleBorder : SteadfastTheme.primaryBorder}
               />
             </View>
             <Pressable onPress={copyEmail} style={styles.emailCopyRow} hitSlop={8}>
@@ -313,18 +363,24 @@ export default function SettingsScreen() {
               <SListRow
                 icon="storage"
                 iconColor={
-                  health?.mode === 'mongodb'
+                  isTestMode
+                    ? SteadfastTheme.purple
+                    : health?.mode === 'mongodb'
                     ? SteadfastTheme.success
                     : SteadfastTheme.warning
                 }
                 iconBg={
-                  health?.mode === 'mongodb'
+                  isTestMode
+                    ? SteadfastTheme.purpleContainer
+                    : health?.mode === 'mongodb'
                     ? SteadfastTheme.successContainer
                     : SteadfastTheme.warningContainer
                 }
                 title="Database & Sync"
                 subtitle={
-                  pendingSyncCount > 0
+                  isTestMode
+                    ? `Isolated Test SQLite (${health?.dbName || 'orderflow_test_v1.db'})`
+                    : pendingSyncCount > 0
                     ? `${pendingSyncCount} change(s) queued to sync`
                     : isSyncing
                     ? 'Syncing local cache with cloud…'
@@ -335,24 +391,32 @@ export default function SettingsScreen() {
                 rightSlot={
                   <SStatusBadge
                     label={
-                      pendingSyncCount > 0
+                      isTestMode
+                        ? 'Test SQLite'
+                        : pendingSyncCount > 0
                         ? `${pendingSyncCount} Pending`
                         : isSyncing
                         ? 'Syncing'
                         : 'Synced'
                     }
                     color={
-                      pendingSyncCount > 0
+                      isTestMode
+                        ? SteadfastTheme.purple
+                        : pendingSyncCount > 0
                         ? SteadfastTheme.warning
                         : SteadfastTheme.success
                     }
                     bg={
-                      pendingSyncCount > 0
+                      isTestMode
+                        ? SteadfastTheme.purpleContainer
+                        : pendingSyncCount > 0
                         ? SteadfastTheme.warningContainer
                         : SteadfastTheme.successContainer
                     }
                     border={
-                      pendingSyncCount > 0
+                      isTestMode
+                        ? SteadfastTheme.purpleBorder
+                        : pendingSyncCount > 0
                         ? SteadfastTheme.warningBorder
                         : SteadfastTheme.successBorder
                     }
@@ -376,19 +440,66 @@ export default function SettingsScreen() {
           <View style={styles.groupCard}>
             <SListRow
               icon="tune"
-              title="Order Input Form"
-              subtitle={`${modeSummary} · ${prodSummary}`}
+              title="Order Input Form & Weight"
+              subtitle={`${modeSummary} · ${prodSummary} · ${weightSummary}`}
               onPress={() => setFormSheetOpen(true)}
             />
           </View>
 
-          {/* Sign Out */}
+          {/* Local Test Mode (Isolated Test SQLite DB) */}
+          <View style={styles.groupCard}>
+            <SListRow
+              icon="science"
+              iconColor={SteadfastTheme.purple}
+              iconBg={SteadfastTheme.purpleContainer}
+              title="Test Mode (Local SQLite)"
+              subtitle={
+                isTestMode
+                  ? 'Active · Isolated test DB · No restrictions'
+                  : 'Work 100% locally in test SQLite DB without restrictions'
+              }
+              showChevron={false}
+              rightSlot={
+                <Switch
+                  value={isTestMode}
+                  disabled={togglingTestMode}
+                  onValueChange={handleToggleTestMode}
+                  trackColor={{
+                    false: SteadfastTheme.outline,
+                    true: SteadfastTheme.purpleBorder,
+                  }}
+                  thumbColor={isTestMode ? SteadfastTheme.purple : '#f4f3f4'}
+                />
+              }
+            />
+            {isTestMode ? (
+              <>
+                <View style={styles.divider} />
+                <SListRow
+                  icon="restart-alt"
+                  iconColor={SteadfastTheme.warning}
+                  iconBg={SteadfastTheme.warningContainer}
+                  title="Reset Test Database"
+                  subtitle="Clear test SQLite DB & restore sample orders/products"
+                  onPress={() => setConfirmResetTestOpen(true)}
+                />
+              </>
+            ) : null}
+          </View>
+
+          {/* Sign Out / Exit Test Mode */}
           <View style={styles.groupCard}>
             <SListRow
               icon="logout"
-              title="Sign out"
-              subtitle="Log out from this device"
-              danger
+              title={isTestMode ? 'Exit Test Mode' : 'Sign out'}
+              subtitle={
+                isTestMode
+                  ? 'Return to Live Mode (your live data stays untouched)'
+                  : 'Log out from this device'
+              }
+              danger={!isTestMode}
+              iconColor={isTestMode ? SteadfastTheme.purple : undefined}
+              iconBg={isTestMode ? SteadfastTheme.purpleContainer : undefined}
               showChevron={false}
               onPress={logout}
             />
@@ -443,6 +554,29 @@ export default function SettingsScreen() {
             }}
             thumbColor={autoCalcCod ? SteadfastTheme.primary : '#f4f3f4'}
           />
+        </View>
+
+        <Text style={[styles.fieldLbl, { marginTop: 8 }]}>
+          Default Order Weight (kg)
+        </Text>
+        <STextField
+          placeholder="0.5"
+          leftIcon="scale"
+          value={defaultWeightInput}
+          onChangeText={setDefaultWeightInput}
+          keyboardType="decimal-pad"
+          helper="Applied automatically to every submitted order (default: 0.5 kg)."
+          containerStyle={{ marginBottom: 8 }}
+        />
+        <View style={[styles.chipRow, { marginBottom: 6 }]}>
+          {['0.5', '1', '1.5', '2'].map((preset) => (
+            <SChip
+              key={preset}
+              label={`${preset} kg`}
+              selected={defaultWeightInput.trim() === preset}
+              onPress={() => setDefaultWeightInput(preset)}
+            />
+          ))}
         </View>
 
         <Text style={[styles.fieldLbl, { marginTop: 14 }]}>
@@ -581,7 +715,9 @@ export default function SettingsScreen() {
         visible={dbSheetOpen}
         title="Database Storage"
         subtitle={
-          health?.mode === 'mongodb'
+          isTestMode
+            ? 'Isolated Local Test SQLite DB (Offline)'
+            : health?.mode === 'mongodb'
             ? 'Connected to MongoDB'
             : 'Local JSON fallback storage'
         }
@@ -590,32 +726,52 @@ export default function SettingsScreen() {
         <View
           style={[
             styles.dbBanner,
-            health?.mode === 'mongodb' ? styles.dbBannerCloud : styles.dbBannerLocal,
+            isTestMode
+              ? styles.dbBannerLocal
+              : health?.mode === 'mongodb'
+              ? styles.dbBannerCloud
+              : styles.dbBannerLocal,
           ]}
         >
           <View style={styles.dbBannerTop}>
             <MaterialIcons
-              name={health?.mode === 'mongodb' ? 'cloud-done' : 'dns'}
+              name={isTestMode ? 'science' : health?.mode === 'mongodb' ? 'cloud-done' : 'dns'}
               size={20}
               color={
-                health?.mode === 'mongodb'
+                isTestMode
+                  ? SteadfastTheme.purple
+                  : health?.mode === 'mongodb'
                   ? SteadfastTheme.success
                   : SteadfastTheme.warning
               }
             />
             <Text style={styles.dbBannerTitle}>
-              {health?.mode === 'mongodb' ? 'MongoDB Connected' : 'Local Mode Active'}
+              {isTestMode
+                ? 'Test SQLite DB Active'
+                : health?.mode === 'mongodb'
+                ? 'MongoDB Connected'
+                : 'Local Mode Active'}
             </Text>
             <SStatusBadge
-              label={health?.connected ? 'Online' : 'Offline'}
-              color={health?.connected ? SteadfastTheme.success : SteadfastTheme.error}
+              label={isTestMode ? 'Local Only' : health?.connected ? 'Online' : 'Offline'}
+              color={
+                isTestMode
+                  ? SteadfastTheme.purple
+                  : health?.connected
+                  ? SteadfastTheme.success
+                  : SteadfastTheme.error
+              }
               bg={
-                health?.connected
+                isTestMode
+                  ? SteadfastTheme.purpleContainer
+                  : health?.connected
                   ? SteadfastTheme.successContainer
                   : SteadfastTheme.errorContainer
               }
               border={
-                health?.connected
+                isTestMode
+                  ? SteadfastTheme.purpleBorder
+                  : health?.connected
                   ? SteadfastTheme.successBorder
                   : SteadfastTheme.errorBorder
               }
@@ -658,7 +814,7 @@ export default function SettingsScreen() {
           <View style={styles.dbInfoRow}>
             <Text style={styles.dbInfoKey}>Storage Engine</Text>
             <Text style={styles.dbInfoVal}>
-              SQLite Local Cache ↔ MongoDB
+              {isTestMode ? 'Test SQLite (Isolated Local)' : 'SQLite Local Cache ↔ MongoDB'}
             </Text>
           </View>
           <View style={styles.dbInfoDivider} />
@@ -699,7 +855,13 @@ export default function SettingsScreen() {
         </View>
 
         <SButton
-          label={refreshingDb || isSyncing ? 'Syncing…' : 'Sync Now'}
+          label={
+            isTestMode
+              ? 'Refresh Test DB Stats'
+              : refreshingDb || isSyncing
+              ? 'Syncing…'
+              : 'Sync Now'
+          }
           icon="sync"
           variant="mint"
           compact
@@ -708,6 +870,17 @@ export default function SettingsScreen() {
           style={{ marginTop: 14 }}
         />
       </SModalSheet>
+
+      <SConfirmModal
+        visible={confirmResetTestOpen}
+        title="Reset Test Database"
+        message="Clear all test orders, drafts, products, and users in the isolated test SQLite database and restore sample data? Your live data is never affected."
+        confirmLabel="Reset Test DB"
+        destructive
+        loading={resettingTest}
+        onConfirm={handleConfirmResetTest}
+        onCancel={() => setConfirmResetTestOpen(false)}
+      />
     </View>
   );
 }

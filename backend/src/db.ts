@@ -21,6 +21,7 @@ export function getDefaultSettings(): AppSettings {
     requiredOrderFields: ['recipient_name', 'recipient_phone', 'recipient_address'],
     autoCalculateCodFromProducts: true,
     defaultDeliveryCharge: 0,
+    defaultOrderWeight: 0.5,
     invoicePrefix: 'ORD',
     steadfastBaseUrl:
       process.env.STEADFAST_BASE_URL?.trim() || 'https://portal.packzy.com/api/v1',

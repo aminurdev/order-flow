@@ -22,11 +22,12 @@ import {
 } from './steadfast-ui';
 
 export function LoginScreen() {
-  const { login, apiBaseUrl, saveApiUrl } = useApp();
+  const { login, enterTestMode, apiBaseUrl, saveApiUrl } = useApp();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [enteringTest, setEnteringTest] = useState(false);
   const [error, setError] = useState('');
 
   const [serverModalOpen, setServerModalOpen] = useState(false);
@@ -49,6 +50,20 @@ export function LoginScreen() {
       triggerHaptic('error');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleEnterTestMode = async () => {
+    setError('');
+    setEnteringTest(true);
+    try {
+      await enterTestMode();
+      triggerHaptic('success');
+    } catch (err: any) {
+      setError(err?.message || 'Could not start Test Mode.');
+      triggerHaptic('error');
+    } finally {
+      setEnteringTest(false);
     }
   };
 
@@ -142,7 +157,19 @@ export function LoginScreen() {
                 label="Login"
                 onPress={handleSignIn}
                 loading={loading}
+                disabled={enteringTest}
                 style={{ marginTop: 8 }}
+              />
+
+              <SButton
+                label="Enter Test Mode (Local SQLite)"
+                icon="science"
+                variant="mintOutline"
+                compact
+                loading={enteringTest}
+                disabled={loading}
+                onPress={handleEnterTestMode}
+                style={{ marginTop: 12 }}
               />
             </View>
 
